@@ -56,17 +56,17 @@ These names changed in 0.26, and the old names are gone from 0.30.1:
 
 ## Module shape
 
-Use the declarative `#[pymodule] mod` form. Keep the logic in plain Rust functions
-that return a Rust error, and keep the module a thin adapter:
+Use `#[pymodule] mod` as the adapter. Return Rust errors from plain Rust functions.
 
 ```rust
-use pyo3::exceptions::{PyException, PyValueError};
+use pyo3::exceptions::{PyException, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 
 #[derive(Debug)]
 pub enum ParseError {
     Empty,
     BadDigit(char),
+    Overflow,
 }
 
 impl std::fmt::Display for ParseError {
@@ -74,6 +74,7 @@ impl std::fmt::Display for ParseError {
         match self {
             Self::Empty => f.write_str("empty input"),
             Self::BadDigit(c) => write!(f, "bad digit {c:?}"),
+            Self::Overflow => f.write_str("value exceeds u64::MAX"),
         }
     }
 }
@@ -85,6 +86,7 @@ impl From<ParseError> for PyErr {
         match err {
             ParseError::Empty => PyValueError::new_err(err.to_string()),
             ParseError::BadDigit(_) => ParseFailed::new_err(err.to_string()),
+            ParseError::Overflow => PyOverflowError::new_err(err.to_string()),
         }
     }
 }
@@ -97,11 +99,11 @@ pub fn parse_digits(s: &str) -> Result<u64, ParseError> {
         let digit = c.to_digit(10).ok_or(ParseError::BadDigit(c))?;
         acc.checked_mul(10)
             .and_then(|v| v.checked_add(u64::from(digit)))
-            .ok_or(ParseError::BadDigit(c))
+            .ok_or(ParseError::Overflow)
     })
 }
 
-/// The Python module `fastparse`. Its name must equal `[lib] name` in Cargo.toml.
+/// Match the module name to `[lib] name` in Cargo.toml.
 #[pymodule]
 mod fastparse {
     use pyo3::prelude::*;
@@ -116,7 +118,6 @@ mod fastparse {
 
     #[pyfunction]
     fn checksum(py: Python<'_>, data: Vec<u8>) -> u64 {
-        // `data` is a Rust Vec, so the closure can run detached.
         py.detach(move || data.iter().map(|&b| u64::from(b)).sum())
     }
 }
@@ -210,11 +211,11 @@ error, or print the interpreter configuration that PyO3 found.
 | Wheel tags | The wheel file name: `cp310-abi3-manylinux_2_34_x86_64` | Floor, ABI, platform | That an older system can install it |
 | Binding | `pip install --force-reinstall target/wheels/<wheel>.whl` in a clean venv, then `python -m pytest tests` outside the source tree | Import, argument conversion, exception classes | Interpreters and platforms you did not test |
 
-Run the wheel test on each interpreter you ship for (the abi3 floor, the newest
-CPython, and 3.14t). Assert the
-exception class in pytest (`pytest.raises(ValueError)`), and assert that a forced
-panic is not an `Exception` subclass. A green `maturin develop` run proves only the
-host interpreter and the debug profile.
+Test wheels on each supported interpreter (abi3 floor, newest CPython, 3.14t).
+Pass decimal strings to `fastparse.parse`. Check `2**64 - 1` succeeds and `2**64`
+raises `OverflowError`. Expect `ParseFailed` for a bad digit and `ValueError` for
+empty input. A forced panic must escape `except Exception`. A green
+`maturin develop` covers the host interpreter and debug profile.
 
 ## Related skills
 
