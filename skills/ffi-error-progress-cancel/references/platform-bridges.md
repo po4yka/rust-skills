@@ -289,7 +289,6 @@ fn candidate(parent: &Path) -> PathBuf {
 struct PartialOutput {
     path: PathBuf,
     file: Option<File>,
-    pub cancellation: Arc<JobCancellation>,
     committed: bool,
 }
 
