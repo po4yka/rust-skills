@@ -192,11 +192,12 @@ What each category means:
 
 ### Exit codes
 
-Gate CI on the exit code, not on a parsed report.
+Use the exit code for the mutation result. Exit code zero also covers an empty
+selection. When the job requires mutants, check the count in `mutants.json`.
 
 | Code | Meaning |
 |------|---------|
-| 0 | Every viable mutant was caught. |
+| 0 | Every viable mutant was caught, or no mutants matched. |
 | 1 | Usage error, for example a bad command-line argument. |
 | 2 | Some mutants survived. |
 | 3 | Some tests timed out. |
@@ -303,7 +304,7 @@ on:
         description: "Space-separated package names. Empty means all workspace packages."
         required: false
       in_diff:
-        description: "true to mutate only the lines changed against main"
+        description: "true to require mutants on lines changed against the default branch"
         required: false
         default: "false"
 
@@ -340,9 +341,19 @@ jobs:
             diff_file="$RUNNER_TEMP/mutants.diff"
             git diff --no-ext-diff --binary \
               "origin/$DEFAULT_BRANCH...HEAD" > "$diff_file"
+            if [[ ! -s "$diff_file" ]]; then
+              echo "No changes against $DEFAULT_BRANCH. Select the published feature branch with --ref." >&2
+              exit 2
+            fi
             args+=(--in-diff "$diff_file")
           fi
           cargo mutants "${args[@]}"
+          if [[ "$IN_DIFF" == "true" ]]; then
+            jq -e 'type == "array" and length > 0' target/mutants.out/mutants.json >/dev/null || {
+              echo "No mutants matched the selected packages and changed lines." >&2
+              exit 2
+            }
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
@@ -368,10 +379,12 @@ Key details:
   a subset. On a large workspace, rotate scheduled coverage over several shards so that
   each run stays inside the timeout.
 
-Trigger a manual run from the command line:
+Run the diff job against a published feature branch. Set `feature_branch` to
+its remote branch name. This mode requires at least one matching mutant.
+For a docs-only or test-only change, skip this job or request the full scope.
 
 ```bash
-gh workflow run mutation-testing.yml \
+gh workflow run mutation-testing.yml --ref "$feature_branch" \
   -f packages="my-parser my-codec" \
   -f in_diff=true
 ```
