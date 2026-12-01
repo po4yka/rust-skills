@@ -30,16 +30,33 @@ This lists every workspace member with its manifest path, version, features, and
 targets. Nothing else is authoritative. A diagram, a README, and a comment are
 all evidence of the past.
 
-Without jq, print the edge list of SKILL.md with Python:
+To list direct edges between workspace members, resolve all features without a target
+filter. Cargo then includes target-specific dependencies. Match the resolved package IDs:
+a declaration can name a registry package that a workspace patch supplies locally.
 
 ```bash
-cargo metadata --locked --no-deps --format-version 1 | python3 -c '
-import json, sys
-for p in json.load(sys.stdin)["packages"]:
-    for d in p["dependencies"]:
-        if d.get("path"):
-            print("%s -> %s [%s]" % (p["name"], d["name"], d["kind"] or "normal"))' | sort
+python3 - <<'PYTHON'
+import json
+import subprocess
+
+data = json.loads(subprocess.check_output(
+    ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"]
+))
+members = set(data["workspace_members"])
+names = {p["id"]: p["name"] for p in data["packages"] if p["id"] in members}
+for node in data["resolve"]["nodes"]:
+    if node["id"] not in members:
+        continue
+    for dep in node["deps"]:
+        if dep["pkg"] in members:
+            for entry in dep["dep_kinds"]:
+                print(f"{names[node['id']]} -> {names[dep['pkg']]} "
+                      f"[{entry['kind'] or 'normal'}, {entry['target'] or 'all targets'}]")
+PYTHON
 ```
+
+If resolution fails, inspect the error. An empty report from a failed command gives no
+evidence about dependency direction.
 
 ### 2. Assign one layer to every crate
 
@@ -58,13 +75,13 @@ Use these questions in order:
 ### 3. Check every edge
 
 Compare the workspace edge list from
-[SKILL.md](../SKILL.md#read-the-graph-from-cargo) with the table. It lists every
-direct edge between path crates, including optional and target-gated ones. Then
+[Build the inventory](#1-build-the-inventory) with the table. It includes resolved optional
+and target-gated edges between workspace members. Then
 read the forward tree of each crate, which adds the transitive and third-party
 crates:
 
 ```bash
-cargo tree --locked -p <crate> -e normal,build --target all
+cargo tree --locked --all-features -p <crate> -e normal,build --target all
 ```
 
 Include build-dependencies: build scripts can compile native code, read the
@@ -76,7 +93,7 @@ legitimately depend on a higher-layer harness. Keep `--target all`: without it,
 Then check the reverse direction for the crates that must stay shared:
 
 ```bash
-cargo tree --locked --workspace -i <foundation-crate> --target all
+cargo tree --locked --workspace --all-features -i <foundation-crate> --target all
 ```
 
 A foundation crate should have many dependents. An adapter crate should have
@@ -229,17 +246,17 @@ dependent, and exposes no separate unsafe policy, feature set, or target set.
 
 A crate that nothing depends on still costs build time and review attention.
 
+Inspect the reverse tree, including build and dev dependencies, optional features and
+target-specific dependencies. Use the member's full package ID if its name is ambiguous.
+
 ```bash
-# Must print nothing. The edge list includes dev, build, optional, and
-# target-gated edges. cargo tree -i does not: it resolves only default features.
-cargo metadata --locked --no-deps --format-version 1 \
-  | jq -r '.packages[] | .name as $n | .dependencies[] | select(.path != null)
-           | "\($n) -> \(.name) [\(.kind // "normal")]"' | grep -- '-> <crate> '
+cargo tree --locked --workspace --all-features --target all -i <crate>
 ```
 
-Without `jq`, pipe the same `cargo metadata` output through the `python3` filter
-under [Build the inventory](#1-build-the-inventory), then
-through `grep -- '-> <crate> '`.
+For a member with no dependents, the successful command prints only that member.
+Stop on a resolution error or any dependent. Check the root manifest and Cargo
+configuration for `[patch]` entries that point at the member, including unused patches.
+Check build scripts, packaging and CI for consumers of its artifacts outside Cargo's graph.
 
 Then remove, in one commit: the directory, the `members` entry, the
 `[workspace.dependencies]` entry, any dependency line in other members, any

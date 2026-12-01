@@ -21,24 +21,16 @@ a diagram. Run each command from the workspace root, or pass
 # Members, manifest paths, versions, features, and targets.
 cargo metadata --locked --no-deps --format-version 1
 
-# Every edge between path crates, with its kind. It includes optional and
-# target-gated edges, so it is the complete list to compare with the layer table.
-cargo metadata --locked --no-deps --format-version 1 \
-  | jq -r '.packages[] | .name as $n | .dependencies[] | select(.path != null)
-           | "\($n) -> \(.name) [\(.kind // "normal")]"' | sort
+# Forward dependencies, including optional and target-specific normal and build edges.
+cargo tree --locked --all-features -p <crate> -e normal,build --target all
 
-# Forward dependencies of one crate: what it is allowed to know.
-cargo tree --locked -p <crate> -e normal,build --target all
-
-# Reverse dependencies: who knows the crate. Keep --workspace. Inside a member
-# directory, cargo tree -i otherwise searches only that member's own tree.
-cargo tree --locked --workspace -i <crate> --target all
+# Reverse dependencies across every workspace member.
+cargo tree --locked --workspace --all-features -i <crate> --target all
 ```
 
-[dependency-direction.md](references/dependency-direction.md#1-build-the-inventory) has the
-edge list without jq. `cargo tree` resolves for the host target unless you pass
-`--target all`, so an Android-only edge is invisible in a plain run, and it shows only the
-features that the command line enables.
+Use the [workspace edge list](references/dependency-direction.md#1-build-the-inventory)
+to compare direct edges with the layer table. It resolves package IDs, including dependencies
+redirected by `[patch]`. The `--no-deps` inventory above shows declarations only.
 
 Treat an architecture document as stale until `cargo metadata` agrees with it, and fix it in the
 change that moves a crate. Derive crate counts from `cargo metadata`; never hardcode them.
@@ -62,7 +54,7 @@ sink: if something needs to depend on an adapter, the thing it needs is in the w
 While you iterate, check the changed crate:
 
 ```bash
-cargo tree --locked -p <changed-crate> -e normal,build --target all   # no higher-layer crate
+cargo tree --locked --all-features -p <changed-crate> -e normal,build --target all   # no higher-layer crate
 cargo clippy --locked -p <changed-crate> --all-targets -- -D warnings
 ```
 
@@ -70,7 +62,7 @@ Once before commit, run the workspace gate:
 
 ```bash
 cargo metadata --locked --no-deps --format-version 1     # inventory changed as intended
-cargo tree --locked --workspace -i <foundation-crate> --target all   # who now depends on the shared crate
+cargo tree --locked --workspace --all-features -i <foundation-crate> --target all   # who now depends on the shared crate
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo deny --config deny.toml --locked check     # cargo-deny 0.20.0 or later
 ```

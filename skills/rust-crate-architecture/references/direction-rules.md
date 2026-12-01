@@ -73,5 +73,4 @@ jni = { workspace = true }
 ffi-adapter = { workspace = true }
 ```
 
-A host-only `cargo tree` does not show the second edge; the `cargo metadata` edge list in
-SKILL.md does.
+A host-only `cargo tree` does not show the second edge; the [resolved workspace edge list](dependency-direction.md#1-build-the-inventory) does.

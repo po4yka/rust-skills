@@ -127,6 +127,35 @@ def cargo(root: Path, args: list[str], *, env: dict[str, str] | None = None,
     return run(["cargo", f"+{AFTER}", *args], root, env=env, error=error, timeout=600)
 
 
+def cargo_patched_member(root: Path) -> None:
+    for name in ("consumer", "provider", "unused"):
+        package(root / name, name)
+    write(root, "Cargo.toml", '''[workspace]
+members = ["consumer", "provider", "unused"]
+resolver = "3"
+[patch.crates-io]
+provider = { path = "provider" }
+''')
+    with (root / "consumer/Cargo.toml").open("a") as manifest:
+        manifest.write('''[target.'cfg(windows)'.dependencies]
+local_api = { package = "provider", version = "=0.0.0", optional = true }
+''')
+    cargo(root, ["generate-lockfile", "--offline"])
+    args = ["metadata", "--offline", "--locked", "--format-version", "1"]
+    declared = json.loads(cargo(root, [*args, "--no-deps"]).stdout)
+    consumer = next(p for p in declared["packages"] if p["name"] == "consumer")
+    require(consumer["dependencies"][0].get("path") is None, "expected a registry declaration")
+    resolved = json.loads(cargo(root, [*args, "--all-features"]).stdout)
+    ids = {p["name"]: p["id"] for p in resolved["packages"]}
+    node = next(n for n in resolved["resolve"]["nodes"] if n["id"] == ids["consumer"])
+    require(any(d["pkg"] == ids["provider"] for d in node["deps"]), "missing patched member edge")
+    for name, expected in (("provider", ["provider", "consumer"]), ("unused", ["unused"])):
+        tree = cargo(root, ["tree", "--locked", "--offline", "--workspace", "--all-features",
+                            "--target", "all", "-i", name, "--prefix", "none", "--format", "{lib}"])
+        require(tree.stdout.splitlines() == expected, f"unexpected reverse tree for {name}: {tree.stdout}")
+    print("  Cargo workspace graph: patched optional target edge and unused member pass", flush=True)
+
+
 def cargo_lints(root: Path) -> None:
     package(root, "policy-fixture", "")
     for name in ("used", "conditional", "platform", "inactive", "dev_only"):
@@ -342,6 +371,7 @@ def main() -> int:
             if args.suite in ("all", "compiler"):
                 compiler(root / "compiler")
             if args.suite in ("all", "cargo"):
+                cargo_patched_member(root / "patched-member")
                 cargo_lints(root / "lints")
                 cargo_artifacts(root / "artifacts")
                 cargo_cooldown(root / "cooldown")
