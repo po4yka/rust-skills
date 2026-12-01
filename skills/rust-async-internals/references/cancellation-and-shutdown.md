@@ -62,12 +62,15 @@ can survive cancellation before the acknowledgement.
 
 ## Library method cancel-safety table
 
-The tokio rows come from the `select!` documentation of tokio 1.53.1.
+For Tokio, consult [select! cancellation safety](https://docs.rs/tokio/1.54.1/tokio/macro.select.html#cancellation-safety)
+and the [AsyncReadExt methods](https://docs.rs/tokio/1.54.1/tokio/io/trait.AsyncReadExt.html).
 
 | Method | Cancel safe? | Why |
 |---|---|---|
 | `AsyncReadExt::read`, `read_buf` | Yes | On cancellation, no bytes are consumed. |
-| `AsyncReadExt::read_exact`, `read_to_end`, `read_to_string` | **No** | Bytes read before cancellation are lost to the caller. |
+| `AsyncReadExt::read_exact` | **No** | The slice can contain a partial read with no count. For resumable fixed-size input, loop on `read` and store the offset in the caller. |
+| `AsyncReadExt::read_to_end` | Partial progress in the caller’s buffer | Tokio 1.54.1 appends bytes to the supplied `Vec<u8>` as it reads. Keep the same reader and vector to resume. A new call counts only the bytes it appends. |
+| `AsyncReadExt::read_to_string` | **No** | In Tokio 1.54.1 the future owns the bytes until it finishes. Dropping it can lose both the original string contents and the new bytes. For resumable UTF-8 input, keep a byte buffer and decode after EOF. |
 | `AsyncWriteExt::write`, `write_buf` | Yes | A single write. |
 | `AsyncWriteExt::write_all` | **No** | Same partial-write hazard. |
 | `mpsc::Receiver::recv`, `broadcast::Receiver::recv`, `watch::Receiver::changed` | Yes | Documented cancel safe. |
