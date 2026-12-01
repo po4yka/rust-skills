@@ -253,33 +253,30 @@ to its end unless it checks a token:
 
 ```rust
 use std::time::Duration;
+use tokio::{task::JoinError, time::error::Elapsed};
 use tokio_util::sync::CancellationToken;
 
-fn expensive_cpu_computation(cancel: &CancellationToken) {
-    while !cancel.is_cancelled() {
-        if do_one_bounded_work_unit() {
-            break;
+async fn run_cpu(
+    budget: Duration,
+    mut do_one_unit: impl FnMut() -> bool + Send + 'static,
+) -> Result<Result<(), JoinError>, Elapsed> {
+    let stop = CancellationToken::new();
+    let worker_stop = stop.clone();
+    let _cancel_on_exit = stop.drop_guard();
+    let worker = tokio::task::spawn_blocking(move || {
+        while !worker_stop.is_cancelled() {
+            if do_one_unit() { break; }
         }
-    }
-}
-
-fn do_one_bounded_work_unit() -> bool { todo!() }
-
-let cancel = CancellationToken::new();
-let worker_cancel = cancel.clone();
-let result = tokio::time::timeout(
-    Duration::from_secs(1),
-    tokio::task::spawn_blocking(move || expensive_cpu_computation(&worker_cancel)),
-).await;
-if result.is_err() {
-    cancel.cancel();
+    });
+    tokio::time::timeout(budget, worker).await
 }
 ```
 
-Apply this when a caller wraps CPU work in `timeout` or must stop it at shutdown. Choose a work-unit size that meets the written cancellation-latency budget. Do not describe
-the operation as time-bounded unless the blocking function checks the token. The same token
-check is the only way to stop the closure at shutdown; the `SKILL.md` triage table gives the
-symptom.
+The owner keeps the guard across the wait. If the timer expires or the owner future drops
+during shutdown, the guard signals the worker. A plain token clone dropped by the owner
+does not send this signal. The worker exits at its next check. Bound the duration of one
+work unit to meet the shutdown budget. To observe the worker's exit after the deadline,
+keep its handle in a supervisor and wait for it there.
 
 ## block_in_place starves join! branches
 
