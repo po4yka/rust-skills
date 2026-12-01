@@ -68,6 +68,62 @@ class Environment(unittest.TestCase):
         env = ca.base_env(pathlib.Path("/run"), pathlib.Path("/run/workspace"))
         self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
 
+    def test_resume_binds_case_definitions_scaffolds_fixtures_and_graders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            live, out = root / "live", root / "out"
+            live.mkdir()
+            out.mkdir()
+            cases = live / "cases.toml"
+            cases.write_text('[cases.example]\nskill = "rust-tdd"\n')
+            files = {"case.yaml": "execution: {prompt: First task}", "scaffold.sh": "cp input .",
+                     "files/src/lib.rs": "const A: u8 = 1;", "next/version": "2", "graders/a.md": "criterion"}
+            for name, body in files.items():
+                path = live / "example" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body)
+            with mock.patch.object(ca, "HERE", live), mock.patch.object(ca, "CASES", cases):
+                revision = ca.freeze_cases(out)
+                self.assertEqual(ca.freeze_cases(out), revision)
+                for name, body in files.items():
+                    with self.subTest(name=name):
+                        path = live / "example" / name
+                        path.write_text(body + " changed")
+                        with self.assertRaisesRegex(ValueError, "case inputs changed"):
+                            ca.freeze_cases(out)
+                        self.assertEqual((out / "case-inputs/example" / name).read_text(), body)
+                        path.write_text(body)
+                cases.write_text('[cases.example]\nskill = "rust-review"\n')
+                with self.assertRaisesRegex(ValueError, "case inputs changed"):
+                    ca.freeze_cases(out)
+
+    @unittest.skipUnless(HAVE_YAML, "needs PyYAML")
+    def test_worker_and_judge_use_the_frozen_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            ca.freeze_cases(out)
+            name = "design-error-source-chain"
+            expected = ca.load_case(name)
+            snapshot = out / "case-inputs" / name
+            (snapshot / "files/src/lib.rs").write_text("// input from the snapshot")
+            args = argparse.Namespace(out=out, claude_home=out, claude_model="test", codex_model="",
+                                      case=name, regrade="", seed="seed", judge_model="test")
+            (out / "environment.json").write_text(json.dumps({"seed": args.seed}))
+            def execute(cmd, env, workspace, timeout, events, stderr):
+                self.assertIn(expected["execution"]["prompt"].strip(), cmd[2])
+                self.assertEqual((workspace / "src/lib.rs").read_text(), "// input from the snapshot")
+                events.write_text(json.dumps({"type": "result", "subtype": "success", "result": "Finished."}))
+                stderr.write_text("")
+                return 0, False, 1
+            with mock.patch.object(ca, "HERE", out / "missing-live-cases"), \
+                 mock.patch.object(ca, "run_process", side_effect=execute):
+                self.assertEqual(ca.run_one(name, "claude-none", 1, args,
+                                           {"claude": ca.threading.Semaphore(1)}), "done")
+                verdict = {"case": name, "config": "claude-none", "run": 1, "verdicts": {}}
+                with mock.patch.object(ca, "grade_one", return_value=verdict) as grade:
+                    self.assertEqual(ca.grade(args), 0)
+                    self.assertEqual(grade.call_args.args[0]["dir"], snapshot)
+
     def test_case_cannot_override_operator_environment(self):
         case = {"execution": {"env": {"CARGO_NET_OFFLINE": "false"}}}
         with self.assertRaisesRegex(ValueError, "operator environment"):
@@ -513,7 +569,7 @@ class GradeOrchestration(unittest.TestCase):
             self.assertEqual({k: v["pass"] for k, v in result["verdicts"].items()}, {"one": True, "two": False})
 
     def test_unknown_regrade_names_fail_before_reading_or_writing_verdicts(self):
-        args = argparse.Namespace(case="c", regrade="one,typo")
+        args = argparse.Namespace(out=pathlib.Path("/nonexistent"), case="c", regrade="one,typo")
         with mock.patch.object(ca, "case_names", return_value=["c"]), mock.patch.object(ca, "load_case",
                 return_value={"graders": [{"name": "one", "type": "llm"}]}), mock.patch.object(ca, "say") as say:
             self.assertEqual(ca.grade(args), 2)

@@ -133,10 +133,10 @@ GRADER_TYPES = {"regex", "tool_used", "llm", "tool_order", "file_exists", "basel
 RUNNER_TYPES = {"regex", "tool_used", "llm"}
 
 
-def load_case(name: str) -> dict:
+def load_case(name: str, root: Path | None = None) -> dict:
     """Returns case.yaml with the graders of graders/*.md appended. Fails on any it cannot read."""
     yaml = yaml_module()
-    case_dir = HERE / name
+    case_dir = (root or HERE) / name
     case = yaml.safe_load((case_dir / "case.yaml").read_text(encoding="utf-8"))
     graders = list(case.get("graders", []))
     for path in sorted((case_dir / "graders").glob("*.md")):
@@ -156,8 +156,8 @@ def load_case(name: str) -> dict:
     return case
 
 
-def case_names(pattern: str) -> list[str]:
-    names = sorted(load_toml(CASES)["cases"])
+def case_names(pattern: str, root: Path | None = None) -> list[str]:
+    names = sorted(load_toml(root / "cases.toml" if root else CASES)["cases"])
     return [n for n in names if fnmatch.fnmatch(n, pattern)]
 
 
@@ -194,6 +194,34 @@ def snapshot(out: Path) -> Path:
         (staging / "COMMIT").write_text(catalog_commit() + "\n")
         staging.rename(catalog)
     return catalog
+
+
+def case_digest(root: Path) -> str:
+    digest = hashlib.sha256(PREAMBLE.encode())
+    for file in sorted(p for p in root.rglob("*") if p.is_file()):
+        digest.update(file.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+        digest.update(bytes([bool(file.stat().st_mode & 0o111)]))
+    return digest.hexdigest()
+
+
+def freeze_cases(out: Path) -> str:
+    """Capture all case inputs once. Resume only with the same definitions and fixtures."""
+    target = out / "case-inputs"
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        current = Path(tmp) / "cases"
+        current.mkdir()
+        shutil.copy2(CASES, current / "cases.toml")
+        for name in case_names("*", current):
+            shutil.copytree(HERE / name, current / name,
+                            ignore=shutil.ignore_patterns("target", "__pycache__", ".git"))
+        revision = case_digest(current)
+        if target.is_dir():
+            if revision != case_digest(target):
+                raise ValueError("case inputs changed since this experiment started; use a new --out")
+        else:
+            current.rename(target)
+    return revision
 
 
 # --- environment ---------------------------------------------------------------------------------
@@ -876,7 +904,7 @@ def run_one(case_name: str, config: str, k: int, args: argparse.Namespace,
         return "skipped"
     agent = CONFIGS[config][0]
     with gates[agent]:
-        case = load_case(case_name)
+        case = load_case(case_name, args.out / "case-inputs")
         prepare_run_dir(config, case, run_dir, args.out / "catalog")
         prompt = PREAMBLE + case["execution"]["prompt"].strip()
         cmd, env = agent_command(config, case, run_dir, args, prompt)
@@ -943,8 +971,16 @@ def run(args: argparse.Namespace) -> int:
             if problems := missing_inventory(config, results[config]["seen"], names):
                 say(f"run: {attempt} probe: {problems[0]}")
                 return 1
-    info = environment(args)
     env_file = args.out / "environment.json"
+    if env_file.is_file() and not (args.out / "case-inputs").is_dir():
+        say("run: no saved case inputs for this experiment; use a new --out")
+        return 1
+    try:
+        revision = freeze_cases(args.out)
+    except ValueError as error:
+        say(f"run: {error}")
+        return 1
+    info = {**environment(args), "case_inputs_sha256": revision}
     if env_file.is_file():
         before = json.loads(env_file.read_text())
         changed = {k for k in info if before.get(k) != info[k]}
@@ -1161,7 +1197,12 @@ def grade(args: argparse.Namespace) -> int:
     names = catalog_names()
     problems = 0
     regrade = {s.strip() for s in args.regrade.split(",") if s.strip()}
-    cases = {name: load_case(name) for name in case_names(args.case)}
+    frozen = args.out / "case-inputs" if (args.out / "case-inputs").is_dir() else None
+    cases = {name: load_case(name, frozen) for name in case_names(args.case, frozen)}
+    if frozen and regrade:
+        # Judge the task the agent received, even when the operator updates a criterion.
+        for name, case in cases.items():
+            case["graders"] = load_case(name)["graders"]
     if not cases:
         say(f"grade: no case matches {args.case!r}")
         return 2
@@ -1251,7 +1292,8 @@ def ask_judge(prompt: str, args: argparse.Namespace) -> list[dict] | None:
 
 def report(args: argparse.Namespace) -> int:
     configs = list(CONFIGS)
-    selected = case_names(args.case)
+    frozen = args.out / "case-inputs" if (args.out / "case-inputs").is_dir() else None
+    selected = case_names(args.case, frozen)
     try:
         grades = [data for _, data in saved_grades(args.out, selected).values()]
     except ValueError as error:
@@ -1292,7 +1334,8 @@ def report(args: argparse.Namespace) -> int:
                         else normalize_codex(events, ""))
                 meta["confirmed_skill_loads"] = skills_loaded(norm["actions"], names)
         runs.append(meta)
-    owner = {n: load_toml(CASES)["cases"][n]["skill"] for n in selected}
+    catalog_cases = load_toml(frozen / "cases.toml" if frozen else CASES)["cases"]
+    owner = {n: catalog_cases[n]["skill"] for n in selected}
     expected = len(selected) * args.runs
     ops = ["| Configuration | Graded / expected | Timeouts | Errors | Owning skill loaded | Median seconds |",
            "| --- | ---: | ---: | ---: | ---: | ---: |"]

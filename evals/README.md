@@ -221,12 +221,15 @@ uv run --with pyyaml python3 evals/outcome/cross_agent.py report --out "$OUT"
   of the workspace rather than each edit, because Codex reports an edit by path only.
 - Restart. `run` and `grade` skip finished work. A run that ends in an error, or stalls on a
   usage limit, is retried on the next `run`; a timeout is a result. Ctrl-C stops every running
-  agent. `run` refuses an output directory whose catalog, CLI versions, or models changed.
+  agent. At the first run, `$OUT/case-inputs` receives the case definitions, scaffolds, fixtures,
+  and graders. Each run uses that copy. A change in case inputs, CLI versions, model, or seed
+  requires a new output directory. Old experiments without case snapshots still support grading
+  and reporting. They cannot establish the inputs needed to resume agent runs.
 - Each case, configuration, and run number has one grade file. If two files hold the same run,
   `grade` and `report` list both paths and stop. Inspect the files before moving the superseded
   file out of `grades/`.
 - Re-grade. After a grader changes, `grade --regrade <name>,<name>` judges only those graders
-  again on the recorded runs, with no new agent run. Each verdict records a hash of its grader
+  again on the recorded runs using the original task prompt and updated grader definitions. Each verdict records a hash of its grader
   definition (`revision`). A grader is judged again only when that hash differs from the
   current definition, so a rerun of the same command resumes and a second change starts a new
   re-grade. A verdict from a grade file without `revision` is always judged again. Each judge
