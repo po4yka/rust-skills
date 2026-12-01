@@ -271,6 +271,13 @@ def heading_anchors(prose: str) -> set[str]:
     for heading in re.findall(r"^ {0,3}#{1,6}[ \t]+(.+)$", prose, re.M):
         label = re.sub(r"[ \t]+#+[ \t]*$", "", heading).strip()
         label = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", label)
+        # Underscores in code spans, escapes, and identifiers remain visible.
+        # NUL cannot occur in a valid catalog file and protects literal underscores.
+        label = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\_", lambda m: m[0].replace("_", "\0"), label)
+        emphasis = r"(?<!\w)(_+)(?![_\s])(.+?)(?<![_\s])\1(?!\w)"
+        while re.search(emphasis, label):
+            label = re.sub(emphasis, r"\2", label)
+        label = label.replace("\0", "_")
         slug = re.sub(r"[^\w -]", "", label.lower()).replace(" ", "-")
         anchor = slug
         suffix = 0

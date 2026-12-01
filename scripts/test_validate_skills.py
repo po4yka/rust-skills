@@ -192,6 +192,17 @@ license: BSD-3-Clause"""
         )
         self.assertEqual(found, [])
 
+    def test_heading_anchors_use_visible_emphasis_and_code_text(self):
+        headings = r"""## __Safety__ of `raw_parts`
+## _Use `__raw__` with care_ and foo_bar
+## ___Nested___ around _plain_text_
+## Escaped \_literal\_ and double ``__code__``
+"""
+        self.assertEqual(validate_skills.heading_anchors(headings), {
+            "safety-of-raw_parts", "use-__raw__-with-care-and-foo_bar",
+            "nested-around-plain_text", "escaped-_literal_-and-double-__code__",
+        })
+
     def test_local_and_sibling_heading_anchors(self):
         found = self.run_skill(
             self.VALID,
