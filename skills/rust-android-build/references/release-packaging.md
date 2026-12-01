@@ -93,7 +93,9 @@ final `.so` from the APK, or from the APK set generated from the AAB, and reject
 DWARF sections:
 
 ```bash
-if "$NDK_BIN/llvm-readelf" -SW <shipped-lib.so> | grep -Eq '[[:space:]]\.debug_'; then
+# Set shipped_lib to the library extracted from the final package.
+sections=$("$NDK_BIN/llvm-readelf" -SW "$shipped_lib") || exit 1
+if [[ $sections =~ [[:space:]]\.z?debug_ ]]; then
     echo "final native library still contains debug sections" >&2
     exit 1
 fi

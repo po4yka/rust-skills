@@ -9,11 +9,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # A push can contain several commits. Compare the full push with the previous tip.
+  CEILINGS_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Cancel a superseded pull request run only. A push to main keeps every run,
-  # so each merged commit ends green or red, never cancelled: docs/releasing.md
-  # tags only a green main commit.
+  # Only PR updates share a queue. Each push keeps its own pending and running jobs.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -22,8 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # Full history: check.sh compares scripts/catalog-ceilings.toml with the
-      # merge base of this commit and origin/main, so a raised ceiling fails.
+      # Fetch the previous push tip and the PR merge base for the ceilings check.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

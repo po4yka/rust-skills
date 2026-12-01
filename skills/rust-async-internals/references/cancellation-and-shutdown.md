@@ -24,45 +24,53 @@ returns on the first `Err` and drops unfinished branch futures. Check cancellati
 before using that behavior. If a branch owns a `JoinHandle`, dropping it detaches the spawned
 task; an owner still needs an explicit abort/join policy to stop that task.
 
-A future is **cancel safe** if and only if dropping it between any two `.await` points leaves
-observable state consistent. No signature expresses the property. `async fn f(...)` looks the
-same whether `f` is safe to cancel between its internal `.await`s or not. The borrow checker and
-Clippy do not help. The information lives in the caller context (whether the future ends up in
-`tokio::select!`, `tokio::time::timeout`, or `FuturesUnordered`) plus the library documentation
-of each method.
+A future is **cancel safe** in a retry loop if dropping a pending attempt and starting a
+new one preserves progress. Check what each completed operation consumed before the next
+suspension. Even two cancel-safe calls can lose the first result when the future keeps it
+in a local variable.
 
-By default, annotate each `async fn` that can be polled, directly or transitively, inside
-`select!`, `timeout`, or `FuturesUnordered` with a doc comment of this form, because no
-signature, lint, or test tool records cancel safety:
+Document where partial progress lives. This receiver treats a zero byte as the end of a
+request. On channel close it returns any final, unterminated request.
 
 ```rust
-use tokio::net::TcpStream;
+use tokio::sync::mpsc::Receiver;
 
-struct Request;
-struct Connection;
+struct Connection {
+    bytes: Receiver<u8>,
+    partial: Vec<u8>,
+}
 
 impl Connection {
-    /// cancel-safe: only `.await`s on `read` and `mpsc::recv`, both individually cancel-safe.
-    async fn read_request(&mut self) -> Result<Request> { todo!() }
-
-    /// NOT cancel-safe: `db.insert().await` followed by `send_ack().await` —
-    /// cancellation between them leaves the DB written but the client unacked.
-    async fn process(&self, stream: TcpStream) -> Result<()> { todo!() }
+    /// cancel-safe: each received byte stays in the connection across retries.
+    async fn read_request(&mut self) -> Option<Vec<u8>> {
+        loop {
+            match self.bytes.recv().await {
+                Some(0) => return Some(std::mem::take(&mut self.partial)),
+                Some(byte) => self.partial.push(byte),
+                None if self.partial.is_empty() => return None,
+                None => return Some(std::mem::take(&mut self.partial)),
+            }
+        }
+    }
 }
 ```
 
-Prefix the comment with `cancel-safe:` or `NOT cancel-safe:` and give a reason. "cancel-safe
-because idempotent" is not a reason. Idempotence is a property of the operation; cancel safety
-is a property of the scheduling. Both must hold independently.
+Test the boundary: send one data byte, poll the request until it waits for the next byte,
+then drop the future. Send the delimiter. The next call must return the original byte.
+For a database write followed by an acknowledgement, document the committed write that
+can survive cancellation before the acknowledgement.
 
 ## Library method cancel-safety table
 
-The tokio rows come from the `select!` documentation of tokio 1.53.1.
+For Tokio, consult [select! cancellation safety](https://docs.rs/tokio/1.54.1/tokio/macro.select.html#cancellation-safety)
+and the [AsyncReadExt methods](https://docs.rs/tokio/1.54.1/tokio/io/trait.AsyncReadExt.html).
 
 | Method | Cancel safe? | Why |
 |---|---|---|
 | `AsyncReadExt::read`, `read_buf` | Yes | On cancellation, no bytes are consumed. |
-| `AsyncReadExt::read_exact`, `read_to_end`, `read_to_string` | **No** | Bytes read before cancellation are lost to the caller. |
+| `AsyncReadExt::read_exact` | **No** | The slice can contain a partial read with no count. For resumable fixed-size input, loop on `read` and store the offset in the caller. |
+| `AsyncReadExt::read_to_end` | Partial progress in the caller’s buffer | Tokio 1.54.1 appends bytes to the supplied `Vec<u8>` as it reads. Keep the same reader and vector to resume. A new call counts only the bytes it appends. |
+| `AsyncReadExt::read_to_string` | **No** | In Tokio 1.54.1 the future owns the bytes until it finishes. Dropping it can lose both the original string contents and the new bytes. For resumable UTF-8 input, keep a byte buffer and decode after EOF. |
 | `AsyncWriteExt::write`, `write_buf` | Yes | A single write. |
 | `AsyncWriteExt::write_all` | **No** | Same partial-write hazard. |
 | `mpsc::Receiver::recv`, `broadcast::Receiver::recv`, `watch::Receiver::changed` | Yes | Documented cancel safe. |
@@ -245,33 +253,30 @@ to its end unless it checks a token:
 
 ```rust
 use std::time::Duration;
+use tokio::{task::JoinError, time::error::Elapsed};
 use tokio_util::sync::CancellationToken;
 
-fn expensive_cpu_computation(cancel: &CancellationToken) {
-    while !cancel.is_cancelled() {
-        if do_one_bounded_work_unit() {
-            break;
+async fn run_cpu(
+    budget: Duration,
+    mut do_one_unit: impl FnMut() -> bool + Send + 'static,
+) -> Result<Result<(), JoinError>, Elapsed> {
+    let stop = CancellationToken::new();
+    let worker_stop = stop.clone();
+    let _cancel_on_exit = stop.drop_guard();
+    let worker = tokio::task::spawn_blocking(move || {
+        while !worker_stop.is_cancelled() {
+            if do_one_unit() { break; }
         }
-    }
-}
-
-fn do_one_bounded_work_unit() -> bool { todo!() }
-
-let cancel = CancellationToken::new();
-let worker_cancel = cancel.clone();
-let result = tokio::time::timeout(
-    Duration::from_secs(1),
-    tokio::task::spawn_blocking(move || expensive_cpu_computation(&worker_cancel)),
-).await;
-if result.is_err() {
-    cancel.cancel();
+    });
+    tokio::time::timeout(budget, worker).await
 }
 ```
 
-Apply this when a caller wraps CPU work in `timeout` or must stop it at shutdown. Choose a work-unit size that meets the written cancellation-latency budget. Do not describe
-the operation as time-bounded unless the blocking function checks the token. The same token
-check is the only way to stop the closure at shutdown; the `SKILL.md` triage table gives the
-symptom.
+The owner keeps the guard across the wait. If the timer expires or the owner future drops
+during shutdown, the guard signals the worker. A plain token clone dropped by the owner
+does not send this signal. The worker exits at its next check. Bound the duration of one
+work unit to meet the shutdown budget. To observe the worker's exit after the deadline,
+keep its handle in a supervisor and wait for it there.
 
 ## block_in_place starves join! branches
 

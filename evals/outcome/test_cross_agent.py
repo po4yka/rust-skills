@@ -33,6 +33,9 @@ CLAUDE_EVENTS = [
     {"type": "assistant", "message": {"content": [
         {"type": "tool_use", "id": "t1", "name": "Skill", "input": {"skill": "rust-skills:rust-tdd"}},
     ]}},
+    {"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "Opened."},
+    ]}},
     {"type": "assistant", "message": {"content": [
         {"type": "text", "text": "I will reproduce the bug first."},
         {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "cargo test"}},
@@ -65,6 +68,62 @@ class Environment(unittest.TestCase):
         env = ca.base_env(pathlib.Path("/run"), pathlib.Path("/run/workspace"))
         self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
 
+    def test_resume_binds_case_definitions_scaffolds_fixtures_and_graders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            live, out = root / "live", root / "out"
+            live.mkdir()
+            out.mkdir()
+            cases = live / "cases.toml"
+            cases.write_text('[cases.example]\nskill = "rust-tdd"\n')
+            files = {"case.yaml": "execution: {prompt: First task}", "scaffold.sh": "cp input .",
+                     "files/src/lib.rs": "const A: u8 = 1;", "next/version": "2", "graders/a.md": "criterion"}
+            for name, body in files.items():
+                path = live / "example" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body)
+            with mock.patch.object(ca, "HERE", live), mock.patch.object(ca, "CASES", cases):
+                revision = ca.freeze_cases(out)
+                self.assertEqual(ca.freeze_cases(out), revision)
+                for name, body in files.items():
+                    with self.subTest(name=name):
+                        path = live / "example" / name
+                        path.write_text(body + " changed")
+                        with self.assertRaisesRegex(ValueError, "case inputs changed"):
+                            ca.freeze_cases(out)
+                        self.assertEqual((out / "case-inputs/example" / name).read_text(), body)
+                        path.write_text(body)
+                cases.write_text('[cases.example]\nskill = "rust-review"\n')
+                with self.assertRaisesRegex(ValueError, "case inputs changed"):
+                    ca.freeze_cases(out)
+
+    @unittest.skipUnless(HAVE_YAML, "needs PyYAML")
+    def test_worker_and_judge_use_the_frozen_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            ca.freeze_cases(out)
+            name = "design-error-source-chain"
+            expected = ca.load_case(name)
+            snapshot = out / "case-inputs" / name
+            (snapshot / "files/src/lib.rs").write_text("// input from the snapshot")
+            args = argparse.Namespace(out=out, claude_home=out, claude_model="test", codex_model="",
+                                      case=name, regrade="", seed="seed", judge_model="test")
+            (out / "environment.json").write_text(json.dumps({"seed": args.seed}))
+            def execute(cmd, env, workspace, timeout, events, stderr):
+                self.assertIn(expected["execution"]["prompt"].strip(), cmd[2])
+                self.assertEqual((workspace / "src/lib.rs").read_text(), "// input from the snapshot")
+                events.write_text(json.dumps({"type": "result", "subtype": "success", "result": "Finished."}))
+                stderr.write_text("")
+                return 0, False, 1
+            with mock.patch.object(ca, "HERE", out / "missing-live-cases"), \
+                 mock.patch.object(ca, "run_process", side_effect=execute):
+                self.assertEqual(ca.run_one(name, "claude-none", 1, args,
+                                           {"claude": ca.threading.Semaphore(1)}), "done")
+                verdict = {"case": name, "config": "claude-none", "run": 1, "verdicts": {}}
+                with mock.patch.object(ca, "grade_one", return_value=verdict) as grade:
+                    self.assertEqual(ca.grade(args), 0)
+                    self.assertEqual(grade.call_args.args[0]["dir"], snapshot)
+
     def test_case_cannot_override_operator_environment(self):
         case = {"execution": {"env": {"CARGO_NET_OFFLINE": "false"}}}
         with self.assertRaisesRegex(ValueError, "operator environment"):
@@ -95,6 +154,34 @@ class Normalize(unittest.TestCase):
         names = {"rust-tdd", "memory-model"}
         self.assertEqual(ca.skills_loaded(ca.normalize_claude(CLAUDE_EVENTS)["actions"], names), ["rust-tdd"])
         self.assertEqual(ca.skills_loaded(ca.normalize_codex(CODEX_EVENTS, "")["actions"], names), ["rust-tdd"])
+
+
+    def test_only_confirmed_file_reads_count(self):
+        path = "/run/home/.agents/skills/rust-tdd/references/steps.md"
+        names = {"rust-tdd"}
+        for cmd, output, code, expected in (
+            (f"cat {path}", "no such file", 1, []),
+            (f"cat {path}", "pending", None, []),
+            (f"test -f {path}", "", 0, []),
+            (f"ls {path}", path, 0, []),
+            (f"echo cat {path}", path, 0, []),
+            (f"cat /other && echo {path}", path, 0, []),
+            (f"sed -n '1,20p' '{path}'", "One instruction.", 0, ["rust-tdd"]),
+        ):
+            with self.subTest(command=cmd, code=code):
+                event = {"type": "item.completed", "item": {"type": "command_execution", "command": cmd,
+                         "aggregated_output": output, "exit_code": code}}
+                self.assertEqual(ca.skills_loaded(ca.normalize_codex([event], "")["actions"], names), expected)
+        for tool, data in (("Skill", {"skill": "rust-tdd"}), ("Read", {"file_path": path})):
+            use = {"type": "assistant", "message": {"content": [
+                   {"type": "tool_use", "name": tool, "input": data, "id": "t1"}]}}
+            for error in (None, False, True):
+                events = [use]
+                if error is not None:
+                    events.append({"type": "user", "message": {"content": [
+                                  {"type": "tool_result", "tool_use_id": "t1", "is_error": error}]}})
+                self.assertEqual(ca.skills_loaded(ca.normalize_claude(events)["actions"], names),
+                                 ["rust-tdd"] if error is False else [])
 
 
 class Blinding(unittest.TestCase):
@@ -338,6 +425,26 @@ class Probe(unittest.TestCase):
     def test_clean_arms_pass(self):
         self.assertEqual(self.judge(self.clean()), [])
 
+    def test_missing_catalog_skills_fail_in_each_arm(self):
+        for agent in ("claude", "codex"):
+            with self.subTest(agent=agent):
+                results = self.clean()
+                results[f"{agent}-skills"]["seen"].remove("rust-tdd")
+                self.assertIn(f"{agent}-skills: missing catalog skills ['rust-tdd']", self.judge(results))
+
+    def test_run_rejects_a_previously_accepted_incomplete_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            skill = out / "catalog/skills/rust-tdd"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").touch()
+            (out / "probe.json").write_text(json.dumps({"ok": True, "agents": ["claude"]}))
+            (out / "probe-first.json").write_text(json.dumps({"claude-skills": {"seen": []}}))
+            args = argparse.Namespace(out=out, dry_run=False, agents="claude")
+            with mock.patch.object(ca, "tasks", return_value=[]), mock.patch.object(ca, "environment") as env:
+                self.assertEqual(ca.run(args), 1)
+                env.assert_not_called()
+
     def test_a_failed_probe_run_fails(self):
         results = self.clean()
         results["claude-none"]["ok_run"] = False
@@ -462,11 +569,43 @@ class GradeOrchestration(unittest.TestCase):
             self.assertEqual({k: v["pass"] for k, v in result["verdicts"].items()}, {"one": True, "two": False})
 
     def test_unknown_regrade_names_fail_before_reading_or_writing_verdicts(self):
-        args = argparse.Namespace(case="c", regrade="one,typo")
+        args = argparse.Namespace(out=pathlib.Path("/nonexistent"), case="c", regrade="one,typo")
         with mock.patch.object(ca, "case_names", return_value=["c"]), mock.patch.object(ca, "load_case",
                 return_value={"graders": [{"name": "one", "type": "llm"}]}), mock.patch.object(ca, "say") as say:
             self.assertEqual(ca.grade(args), 2)
             self.assertIn("typo", say.call_args.args[0])
+
+    def test_grade_uses_experiment_seed_and_reports_duplicate_files(self):
+        case = {"graders": [{"name": "one", "type": "llm"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            args = argparse.Namespace(out=out, case="c", regrade="", seed="different")
+            (out / "environment.json").write_text(json.dumps({"seed": "original"}))
+            directory = out / "runs/c/claude-none/1"
+            directory.mkdir(parents=True)
+            meta = {"case": "c", "config": "claude-none", "run": 1, "status": "done"}
+            (directory / "meta.json").write_text(json.dumps(meta))
+            verdict = {**meta, "verdicts": {"one": {"pass": True}}}
+            with mock.patch.object(ca, "case_names", return_value=["c"]), \
+                 mock.patch.object(ca, "load_case", return_value=case), \
+                 mock.patch.object(ca, "grade_one", return_value=verdict) as grader:
+                self.assertEqual(ca.grade(args), 0)
+                label = ca.label_for("original", "c", "claude-none", 1)
+                path = out / "grades/c" / f"{label}.json"
+                self.assertTrue(path.is_file())
+                args.seed = "another"
+                self.assertEqual(ca.grade(args), 0)
+                grader.assert_called_once()
+                # A single legacy file keeps its identity across regrades.
+                legacy = path.with_name("run-old-seed.json")
+                path.rename(legacy)
+                self.assertEqual(ca.grade(args), 0)
+                self.assertFalse(path.exists())
+                path.write_text(legacy.read_text())
+                self.assertEqual(ca.grade(args), 2)
+                self.assertEqual(ca.report(args), 2)
+                self.assertFalse((out / "report.md").exists())
+                grader.assert_called_once()
 
     def test_preflight_reports_invalid_settings(self):
         with tempfile.TemporaryDirectory() as tmp:

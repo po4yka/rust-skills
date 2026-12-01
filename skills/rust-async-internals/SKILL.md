@@ -140,9 +140,9 @@ captures, or when concurrent futures need one `&mut State`.
 `tokio::time::timeout` cannot preempt one call to `Future::poll`, so
 `timeout(d, async { cpu_work() })` does not bound `cpu_work`. Write
 `timeout(d, spawn_blocking(work))`; it bounds only the wait, and the closure keeps running. When
-the work must stop, pass a `CancellationToken` into it and cancel it on `Elapsed`. Read
+work must stop, hold a `CancellationToken::drop_guard()` while the worker checks its token. Read
 [references/cancellation-and-shutdown.md](references/cancellation-and-shutdown.md#cooperative-cancellation-of-cpu-work)
-when you write such a loop.
+for this loop.
 
 ## Runtime setup and foreign threads
 

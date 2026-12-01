@@ -846,7 +846,7 @@ def check_ceilings_against(ref: str, ceilings: dict) -> None:
 
     The per-value checks compare the tree with the ceilings file, so they
     cannot see an edit to the file itself. This compares the file with the
-    one at `ref`, the merge base in CI. The one exception is the documented
+    one at the selected base commit. The one exception is the documented
     one: body_tokens may rise by FALLBACK_SENTENCE_TOKENS for each cross-bundle
     reference the same change resolves.
     """
@@ -1167,7 +1167,7 @@ def emit_ceilings(bundles: dict[str, list[str]]) -> str:
         "# the validator fails when a listed value grows, and asks for the entry to be",
         "# lowered or removed when it shrinks. Never raise an entry to make a change",
         "# pass; move material to references/ or shorten the text instead. check.sh",
-        "# compares this file with the merge base (--ceilings-base), so an added or",
+        "# compares this file with the CI base commit (--ceilings-base), so an added or",
         "# raised entry fails CI. One exception, checked there too: a change that",
         "# resolves a cross-bundle reference may raise that skill's body_tokens by up",
         "# to 60 per resolved reference, the size of one fallback sentence.",

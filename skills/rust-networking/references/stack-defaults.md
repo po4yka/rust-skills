@@ -213,12 +213,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Router;
+use hyper::rt::Executor;
 use hyper::service::{Service as _, service_fn};
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+#[derive(Clone, Default)]
+struct ServerTasks {
+    tracker: TaskTracker,
+    stop: CancellationToken,
+}
+
+impl<F> Executor<F> for ServerTasks
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    fn execute(&self, future: F) {
+        self.tracker.spawn(self.stop.clone().run_until_cancelled_owned(future));
+    }
+}
 
 async fn serve(
     listener: TcpListener,
@@ -227,7 +246,8 @@ async fn serve(
     grace: Duration,
 ) {
     let header_timeout = Duration::from_secs(10);
-    let mut builder = Builder::new(TokioExecutor::new());
+    let tasks = ServerTasks::default();
+    let mut builder = Builder::new(tasks.clone());
     builder
         .http1()
         .timer(TokioTimer::new())
@@ -259,7 +279,7 @@ async fn serve(
                     .serve_connection_with_upgrades(TokioIo::new(stream), service)
                     .into_owned();
                 let conn = graceful.watch(conn);
-                tokio::spawn(async move {
+                tasks.execute(async move {
                     let mut conn = std::pin::pin!(conn);
                     tokio::select! {
                         _ = conn.as_mut() => return,
@@ -274,11 +294,25 @@ async fn serve(
         }
     }
     drop(listener);
-    let _ = tokio::time::timeout(grace, graceful.shutdown()).await;
+    tasks.tracker.close();
+    let drain = async {
+        graceful.shutdown().await;
+        tasks.tracker.wait().await;
+    };
+    if tokio::time::timeout(grace, drain).await.is_err() {
+        tasks.stop.cancel();
+        tasks.tracker.wait().await;
+    }
 }
 ```
 
-Measured with a 1 s deadline (hyper-util 0.1.21, Rust 1.99.1): a client that sends zero bytes,
+Use the same executor for connection tasks and Hyper's HTTP/2 stream tasks.
+At the deadline it drops unfinished futures and waits for their destructors.
+Track any tasks the application spawns for handlers or upgrades separately.
+Keep blocking work off the async runtime. Test with a pending handler on a
+runtime that stays alive: its drop signal must arrive before `serve` returns.
+
+Measured with a 1 s header deadline (hyper-util 0.1.21, Rust 1.99.1): a client that sends zero bytes,
 `PRI`, or `GET / HT` is closed after 1.00 s, and a request whose handler takes 1.5 s still gets
 its response. The loop without the flag left the first two open. This loop has no connection limit. Add a semaphore permit per accepted connection when the contract
 sets one.

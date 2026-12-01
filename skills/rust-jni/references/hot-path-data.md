@@ -27,9 +27,10 @@ Decide which side owns the descriptor. Exactly one side closes it:
 - The Java side transfers ownership (`ParcelFileDescriptor.detachFd()`): wrap
   the `jint` in an `OwnedFd` at once (`unsafe { OwnedFd::from_raw_fd(fd) }`),
   and let Rust close it. Do not duplicate it: nothing would close the original.
-- The Java side keeps ownership (`ParcelFileDescriptor.getFd()`): the JVM side
-  can close the original at any time. Duplicate it inside the call, before any
-  use that outlives the call
+- The Java side keeps ownership (`ParcelFileDescriptor.getFd()`): keep the original open from `getFd()` until the native duplicate succeeds or fails.
+  Serialize every explicit close or detach with that handoff. A strong Java reference
+  protects against collection, but another thread can still call `close()`. Duplicate
+  the descriptor while the owner holds this guard
   (`unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()`, which sets
   `FD_CLOEXEC`), and close only the duplicate.
 

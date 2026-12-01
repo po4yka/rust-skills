@@ -120,8 +120,8 @@ Use this only when the caller is a dedicated service thread that has nothing els
    `panic = "unwind"`. The `rust-panic-safety` skill, when it is installed, owns that policy;
    confirm the shipped build with
    `cargo rustc --locked -p <boundary-crate> --lib --release --target <shipping-triple> -- --print cfg`.
-3. Take ownership of a received file descriptor with a duplicate, because the host can close the
-   original at any time. An `OwnedFd` closes on every error path with no cleanup code.
+3. Take ownership of a received file descriptor with a duplicate, while the host guarantees that the original stays open.
+   The host can close its descriptor after the duplicate call returns. An `OwnedFd` closes on every error path with no cleanup code.
 4. A duplicate shares the open file description with the host. Setting `O_NONBLOCK` affects
    every duplicate. Agree that all users accept nonblocking I/O and keep that mode for the
    entire registration. Otherwise obtain a separate socket. Set it to nonblocking before `from_std` or `AsyncFd::register`. On Unix,

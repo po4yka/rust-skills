@@ -10,7 +10,7 @@ Contents:
    cleanup, panic and listener-failure policy, async exports
 2. Kotlin bridge: the `callbackFlow` bridge, backpressure, error translation,
    threading
-3. Swift bridge: full shape, the single cancel path, listener, error
+3. Swift bridge: full shape, consumer lifetime, listener, error
    translation, actor isolation
 4. Test matrix
 5. Canonical sources
@@ -21,7 +21,7 @@ Terminology is the same as in `SKILL.md`:
 - `EngineError`: the flat UniFFI boundary error.
 - `ProgressListener` / `ProgressEvent` / `ProgressStage`: the progress foreign
   trait and its payload.
-- `reserve_job(job_id)` and `cancel_job(job_id)`: the bounded reservation and
+- `reserve_job(job_id)` and the returned handle's `cancel_job()`: the bounded reservation and
   the idempotent, non-blocking cancel entry point.
 
 ## Pipeline
@@ -31,7 +31,7 @@ core error crate  ──>  FFI crate (UniFFI)                ──>  Kotlin eng
   CoreError              EngineError (flat_error)              (callbackFlow)
   CoreErrorKind          ProgressEvent / ProgressStage
                          ProgressListener (foreign trait)  ──>  Swift engine client    ──> AsyncThrowingStream
-                         Engine::reserve_job / cancel_job       (actor, worker Thread)
+                         Engine::reserve_job / JobCancellation::cancel_job       (actor, worker Thread)
 ```
 
 ---
@@ -45,8 +45,8 @@ the caller-supplied `job_id` synchronously before the host can cancel it. Bound
 the reservation count so abandoned or hostile ids cannot grow the map without
 limit.
 
-The block is a runnable model. Its `main` proves pre-cancel, the unknown-id
-no-op, duplicate rejection, launch-failure release, and poison recovery on the
+The block is a runnable model. Its `main` proves pre-cancel under a held lock, stale-handle isolation,
+duplicate rejection, launch-failure release, and poison recovery on the
 non-throwing paths.
 
 ```rust,run
@@ -59,8 +59,20 @@ const MAX_ACTIVE_JOBS: usize = 64;
 const MAX_JOB_ID_BYTES: usize = 128;
 const RESERVATION_TTL: Duration = Duration::from_secs(30);
 
+// Export this object with UniFFI. The worker shares the same allocation.
+#[derive(Default)]
+pub struct JobCancellation {
+    flag: AtomicBool,
+}
+
+impl JobCancellation {
+    pub fn cancel_job(&self) {
+        self.flag.store(true, Ordering::Release);
+    }
+}
+
 struct JobEntry {
-    flag: Arc<AtomicBool>,
+    cancellation: Arc<JobCancellation>,
     reserved_at: Instant,
     running: bool,
 }
@@ -72,7 +84,7 @@ pub struct JobRegistry {
 
 impl JobRegistry {
     /// Throwing path. Runs before the worker launches and before cancel is visible.
-    pub fn reserve(&self, job_id: &str) -> Result<(), &'static str> {
+    pub fn reserve(&self, job_id: &str) -> Result<Arc<JobCancellation>, &'static str> {
         if job_id.is_empty() || job_id.len() > MAX_JOB_ID_BYTES {
             return Err("invalid job id size");
         }
@@ -84,16 +96,17 @@ impl JobRegistry {
         if entries.len() >= MAX_ACTIVE_JOBS {
             return Err("too many active jobs");
         }
+        let cancellation = Arc::new(JobCancellation::default());
         entries.insert(job_id.to_owned(), JobEntry {
-            flag: Arc::new(AtomicBool::new(false)),
+            cancellation: Arc::clone(&cancellation),
             reserved_at: Instant::now(),
             running: false,
         });
-        Ok(())
+        Ok(cancellation)
     }
 
     /// Throwing path. The worker calls it at start and picks up a pre-cancel.
-    pub fn register(&self, job_id: &str) -> Result<Arc<AtomicBool>, &'static str> {
+    pub fn register(&self, job_id: &str) -> Result<Arc<JobCancellation>, &'static str> {
         let mut entries = self.entries.lock().map_err(|_| "job registry poisoned")?;
         Self::reap_expired(&mut entries);
         let entry = entries.get_mut(job_id).ok_or("job id not reserved")?;
@@ -101,18 +114,7 @@ impl JobRegistry {
             return Err("job already running");
         }
         entry.running = true;
-        Ok(Arc::clone(&entry.flag))
-    }
-
-    /// Non-throwing export. Idempotent, non-blocking, and panic-free.
-    pub fn cancel(&self, job_id: &str) {
-        let mut entries = self.lock_recovered();
-        Self::reap_expired(&mut entries);
-        if let Some(entry) = entries.get(job_id) {
-            // Release pairs with the worker's Acquire load, so writes made
-            // before cancel are visible once the worker sees the flag.
-            entry.flag.store(true, Ordering::Release);
-        }
+        Ok(Arc::clone(&entry.cancellation))
     }
 
     /// Non-throwing. Runs on launch failure, on every worker exit, and in `Drop`.
@@ -135,13 +137,14 @@ impl JobRegistry {
 pub struct LaunchReservation<'a> {
     registry: &'a JobRegistry,
     job_id: String,
+    pub cancellation: Arc<JobCancellation>,
     committed: bool,
 }
 
 impl<'a> LaunchReservation<'a> {
     pub fn new(registry: &'a JobRegistry, job_id: &str) -> Result<Self, &'static str> {
-        registry.reserve(job_id)?;
-        Ok(Self { registry, job_id: job_id.to_owned(), committed: false })
+        let cancellation = registry.reserve(job_id)?;
+        Ok(Self { registry, job_id: job_id.to_owned(), cancellation, committed: false })
     }
 
     /// Call only after the worker launch succeeds.
@@ -162,24 +165,31 @@ fn main() {
     let registry = JobRegistry::default();
 
     // Pre-cancel: a cancel between reserve and register reaches the worker.
-    registry.reserve("job-1").unwrap();
-    registry.cancel("job-1");
-    let flag = registry.register("job-1").unwrap();
-    assert!(flag.load(Ordering::Acquire));
+    let handle = registry.reserve("job-1").unwrap();
+    {
+        let _held = registry.entries.lock().unwrap();
+        handle.cancel_job();
+    }
+    let worker = registry.register("job-1").unwrap();
+    assert!(worker.flag.load(Ordering::Acquire));
 
     // Only the first worker may acquire a reservation. It still receives cancellation.
-    registry.reserve("active").unwrap();
+    let active = registry.reserve("active").unwrap();
     let first_worker = registry.register("active").unwrap();
     assert!(matches!(registry.register("active"), Err("job already running")));
-    assert!(!first_worker.load(Ordering::Acquire));
-    registry.cancel("active");
-    assert!(first_worker.load(Ordering::Acquire));
+    assert!(!first_worker.flag.load(Ordering::Acquire));
+    active.cancel_job();
+    assert!(first_worker.flag.load(Ordering::Acquire));
     registry.release("active");
 
-    // Unknown ids never allocate; duplicates and oversized ids are rejected.
-    registry.cancel("never-reserved");
+    // A stale handle only signals its own allocation, even after ID reuse.
+    let replacement = registry.reserve("active").unwrap();
+    active.cancel_job();
+    assert!(!replacement.flag.load(Ordering::Acquire));
+    registry.release("active");
+    assert!(registry.register("never-reserved").is_err());
     assert_eq!(registry.lock_recovered().len(), 1);
-    assert_eq!(registry.reserve("job-1"), Err("duplicate job id"));
+    assert!(matches!(registry.reserve("job-1"), Err("duplicate job id")));
     assert!(registry.reserve(&"x".repeat(MAX_JOB_ID_BYTES + 1)).is_err());
 
     // A failed launch drops the guard and releases the entry.
@@ -197,9 +207,9 @@ fn main() {
         .join()
     });
     assert!(registry.entries.is_poisoned());
-    registry.cancel("job-1");
+    handle.cancel_job();
     registry.release("job-1");
-    assert_eq!(registry.reserve("job-4"), Err("job registry poisoned"));
+    assert!(matches!(registry.reserve("job-4"), Err("job registry poisoned")));
 }
 ```
 
@@ -207,7 +217,8 @@ Points that matter:
 
 - `reserve` runs before the worker is launched. A later `cancel` sets the
   reserved flag, and `register` picks it up when the worker starts.
-- `cancel` uses `get`, not `entry`. An unknown or finished id never allocates.
+- Export the returned `Arc<JobCancellation>` as a UniFFI object. Its `cancel_job()`
+  method only stores to the atomic. A stale handle cannot reach a different job.
 - Limit the encoded id size as well as the entry count. The two limits bound
   both key bytes and per-entry overhead.
 - Use `LaunchReservation` when Rust launches the worker. A failed launch drops
@@ -220,13 +231,12 @@ Points that matter:
   release the first worker's reservation. Use `Drop` so a
   `?` early return cannot skip it.
 - Reap reservations that never reach `register` after a short startup TTL.
-  Reap on every registry operation so abandoned reservations cannot exhaust
+  Reap on reserve and register so abandoned reservations cannot exhaust
   availability. Never expire a running job.
 - Hold the mutex only for the map operation. Never hold it across engine work
   or a foreign callback.
-- Poison policy: throwing paths map poison to a typed error; `cancel` and
-  `release` recover the guard with `PoisonError::into_inner`. A
-  `lock().expect(...)` in `cancel_job` is a fatal Swift error, not an exception.
+- Throwing paths map poison to a typed error. `release` recovers the guard with
+  `PoisonError::into_inner`. Cancellation does not access the registry.
   Poison is sticky: every later `reserve` and `register` fails until the process
   restarts. That is the intended fail-closed behavior.
 
@@ -439,36 +449,44 @@ platform cancellation error, so map `EngineError::Cancelled` yourself.
 ### Bridge
 
 ```kotlin
+// Keep this function in the module that owns the generated bindings.
+private inline fun <T> engineCall(call: () -> T): T = try {
+    call()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: EngineException) {
+    throw e.toDomain()
+} catch (e: LinkageError) {
+    throw DomainError.EngineBug("incompatible_bindings")
+} catch (e: Exception) {
+    throw DomainError.EngineBug("internal")
+}
+
 fun export(request: ExportRequest): Flow<ExportProgress> = callbackFlow {
-    try {
-        engine.reserveJob(request.jobId)             // bounded; before cancel is visible
-    } catch (e: EngineException) {
-        throw e.toDomain()                           // no generated type escapes
-    } catch (e: Exception) {                         // InternalException or binding skew
-        throw DomainError.EngineBug("internal")
-    }
+    val cancellation = engineCall { engine.reserveJob(request.jobId) }
     val listener = object : ProgressListener {
         override fun onProgress(event: ProgressEvent) { trySend(event.toDomain()) }
     }
-    launch(Dispatchers.Default) {                    // engine work off the main thread
+    launch(Dispatchers.Default) {
         try {
-            engine.export(request.toFfi(), listener)
+            engineCall { engine.export(request.toFfi(), listener) }
             close()
-        } catch (e: EngineException) {
-            close(e.toDomain())
-        } catch (e: Exception) {                     // panic or skew; never render its text
-            close(DomainError.EngineBug("internal"))
+        } catch (e: Exception) {
+            close(e) // The mapper returns a domain exception or CancellationException.
         }
     }
-    awaitClose { engine.cancelJob(request.jobId) }   // the only cancel path
+    awaitClose { engineCall { cancellation.cancelJob() } }
 }.buffer(Channel.CONFLATED)
 ```
 
-Inside a client class, inject the engine and the dispatcher, launch the engine
-call on that dispatcher, and append `.flowOn(dispatcher)` after
-`.buffer(Channel.CONFLATED)`. Keep the `reserveJob` mapping and the final
-`catch (e: Exception)`: they stop a generated type, a panic message, and a skew
-error from leaving the wrapper.
+Run binding initialization and engine construction inside `engineCall` too.
+A checksum failure can raise `ExceptionInInitializerError` on the first access
+and `NoClassDefFoundError` on later calls. A missing native symbol can raise
+`UnsatisfiedLinkError`. These are all `LinkageError`. Stop using an incompatible
+library. Keep other JVM errors, such as `OutOfMemoryError`, outside this handler.
+
+Inject the engine and dispatcher into the client. Launch the engine call on
+that dispatcher and append `.flowOn(dispatcher)` after `.buffer(Channel.CONFLATED)`.
 
 If the collector cancels before the launched body runs, the body never starts
 (`CoroutineStart.DEFAULT`). `awaitClose` still sets the reserved flag, and the
@@ -490,7 +508,7 @@ that data out of the progress channel.
 ### Error translation
 
 ```kotlin
-private fun EngineException.toDomain(): Throwable = when (this) {
+private fun EngineException.toDomain(): Exception = when (this) {
     is EngineException.Cancelled -> CancellationException(message)
     is EngineException.InvalidRequest -> DomainError.RecoverableUser("invalid_request", message)
     is EngineException.NotFound -> DomainError.RecoverableData("not_found", message)
@@ -507,27 +525,9 @@ private fun EngineException.toDomain(): Throwable = when (this) {
 - An `else` arm is dead code. The generated reader throws
   `RuntimeException("invalid error enum value, something is very wrong!!")`
   for an unknown variant index before any `EngineException` exists.
-- `InternalException` (a Rust panic, with the panic text as its message) and
-  that `RuntimeException` are not `EngineException`s. The final
-  `catch (e: Exception)` in the bridge sends both to the engine-bug bucket. In
-  the bridge above it cannot swallow a coroutine cancellation, because the
-  wrapped engine calls block and do not suspend.
-- A UniFFI `async fn` export is a `suspend fun`, and a cancelled caller sees
-  `CancellationException` at the call. That is an `Exception`, so a final
-  `catch (e: Exception)` around it turns cancellation into `EngineBug` and the
-  coroutine tree stays alive. Rethrow it before the generic catch:
-
-  ```kotlin
-  try {
-      engine.exportAsync(request.toFfi())               // suspends
-  } catch (e: CancellationException) {
-      throw e                                         // cancellation is not an engine bug
-  } catch (e: EngineException) {
-      throw e.toDomain()
-  } catch (e: Exception) {
-      throw DomainError.EngineBug("internal")
-  }
-  ```
+- `engineCall` maps a Rust panic (`InternalException`) and a reader's
+  `RuntimeException` to the engine-bug bucket. It preserves `CancellationException`
+  during a suspend call, such as `engineCall { engine.exportAsync(request.toFfi()) }`.
 - The mapper lives in the engine wrapper module. Nothing above it imports a
   generated type.
 
@@ -568,33 +568,34 @@ generate a `JNI_OnLoad`, so seed the singleton yourself:
 ```swift
 actor EngineClient {
     private let ffi: Engine                          // generated UniFFI object
+    init(ffi: Engine) { self.ffi = ffi }
 
     nonisolated func export(
         request: ExportRequest                       // must be Sendable
-    ) -> AsyncThrowingStream<ExportProgress, Error> {
-        let ffi = self.ffi                           // a Sendable local for the closures
-        return AsyncThrowingStream(ExportProgress.self, bufferingPolicy: .bufferingNewest(1)) { continuation in
+    ) throws -> (events: AsyncThrowingStream<ExportProgress, Error>, cancel: @Sendable () -> Void) {
+        let ffi = self.ffi
+        let cancellation: JobCancellation
+        do {
+            cancellation = try ffi.reserveJob(jobId: request.jobId)
+        } catch {
+            throw EngineClient.map(error)
+        }
+        let cancel: @Sendable () -> Void = { cancellation.cancelJob() }
+        let (events, continuation) = AsyncThrowingStream<ExportProgress, Error>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        continuation.onTermination = { _ in cancel() }
+        let listener = ProgressListenerImpl { event in
+            continuation.yield(event.toDomain())
+        }
+        Thread {
             do {
-                try ffi.reserveJob(jobId: request.jobId)
+                _ = try ffi.export(request: request.toFfi(), listener: listener)
+                continuation.finish()
             } catch {
                 continuation.finish(throwing: EngineClient.map(error))
-                return
             }
-            continuation.onTermination = { _ in
-                ffi.cancelJob(jobId: request.jobId)  // also runs after finish; idempotent
-            }
-            let listener = ProgressListenerImpl { event in
-                continuation.yield(event.toDomain())
-            }
-            Thread {                                 // not the cooperative pool
-                do {
-                    _ = try ffi.export(request: request.toFfi(), listener: listener)
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: EngineClient.map(error))
-                }
-            }.start()
-        }
+        }.start()
+        return (events, cancel)
     }
 }
 
@@ -611,17 +612,23 @@ nonisolated final class ProgressListenerImpl: ProgressListener {
 }
 ```
 
-### `onTermination` is the only cancel path
+### Consumer lifetime
 
-Putting `cancelJob` in `onTermination` means:
+The consumer owns the cancellation action. Signal it when the consumption scope
+exits, including an early return, a throw, or a loop that ends with `break`.
+A retained stream can accept more events after a loop exits.
 
-- there is exactly one cancel call site to review;
-- a consumer that walks away from the stream still cancels the engine;
-- `cancelJob` also runs on the completion path, which is harmless because it
-  is idempotent and tolerates a finished id.
+```swift
+func firstProgress(client: EngineClient, request: ExportRequest) async throws -> ExportProgress? {
+    let job = try client.export(request: request)
+    defer { job.cancel() }
+    for try await event in job.events { return event }
+    return nil
+}
+```
 
-That last point is why the "unknown or finished id is a no-op success" rule in
-`SKILL.md` is not optional: this bridge depends on it.
+Use the same action in `onTermination` for task cancellation while waiting for
+an event. Both paths can signal the atomic flag. A signal after completion is harmless.
 
 Assign `onTermination` before the worker starts. The stream calls the handler
 once, on the first of `finish()`, `finish(throwing:)`, consumer cancellation,
@@ -706,16 +713,18 @@ single-protocol test suite misses.
 | Slow consumer | Consumer sleeps between events, on Kotlin and on Swift. | Job completes in the same wall time as the happy path within tolerance, and consumer-side memory stays flat. Dropped progress events are acceptable; a stalled engine is not. |
 | Explicit cancel mid-job | Cancel during a long stage. | `Cancelled` within the stated latency budget; no partial output on disk; no error dialog path taken. |
 | Pre-cancel | Reserve the id, then call `cancel_job` before the worker starts. | Job aborts at the first checkpoint and never does real work. |
-| Cancel after completion | Cancel an id that already finished. | No-op success. Finished output still present and intact. |
-| Double cancel | Cancel the same id twice. | Second call is a no-op success. |
-| Unknown id cancel | Cancel many ids that were never reserved. | No-op success, no error, and no map growth. |
+| Cancel after completion | Signal the handle after its job finishes. | No-op success. Finished output still present and intact. |
+| Double cancel | Signal the same handle twice. | Second call is a no-op success. |
+| Stale handle | Release a job, reserve again, and cancel the old handle. | Only the old flag changes. |
 | Reservation limits | Reserve an oversized id and more than the active-job limit. | Both fail and total key bytes and entry count stay bounded. |
 | Launch failure | Reserve an id, then fail before the worker starts. | Rust launch: the launch guard removes the entry immediately. Host launch that never starts: the entry is reaped after the TTL. |
 | Abandoned reservation | Reserve without register or release, advance past the TTL, then reserve again. | The stale entry is reaped and capacity becomes available. |
 | Poisoned registry | Call a test-only export, behind a `cfg` or a Cargo feature, that panics while it holds the registry lock. Then call `cancel_job` and `reserve_job` from the Kotlin and Swift smoke tests. | `cancel_job` returns normally, and `reserve_job` throws a typed error in the engine-bug bucket. No `InternalException`, no Swift fatal error. The Rust registry test covers `release` after poison. |
-| Consumer drops the stream | Collector goes out of scope without cancelling. | `awaitClose` / `onTermination` fires, `cancel_job` is called, no worker thread survives. |
+| Swift early exit | Keep the stream alive and leave the loop after one event. | Scope cleanup signals cancel and the worker exits. |
+| Cancel while waiting | Cancel the consuming task or Kotlin collection while it waits for progress. | The termination handler signals the job and its worker exits. |
 | Engine error mid-job | Force a recoverable failure. | Stream throws the mapped domain error; partial output removed; `job_id` in the log lines matches the request. |
 | Engine panic | Call a test-only export, behind a `cfg` or a Cargo feature, that panics inside the export. | Engine-bug bucket; the panic text is not in the UI. |
+| Kotlin load failure | Use an incompatible binding or a missing native symbol in a fresh JVM. Exercise first initialization and later access. | Both report the stable incompatible-bindings error. Other JVM errors propagate. |
 | Newer library, older binding | Load a library whose `EngineError` has a variant that the binding does not know, and return that variant. | Engine-bug bucket, no crash, and no raw text in the UI. |
 | Redaction | Trigger an error whose internal message contains a path and a source chain. | The boundary message and the log sink contain neither. |
 | Listener throws | Host listener implementation raises. | The job ends with `Unexpected` (engine-bug bucket) or the documented alternative policy; partial output removed; nothing unwinds across the boundary. |

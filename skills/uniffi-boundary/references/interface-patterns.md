@@ -158,16 +158,16 @@ Combine three pieces:
 1. A coarse method, such as `run_job(request, listener) -> Result<JobResult, EngineError>`.
 2. A foreign callback trait. The minimal crate at the top of this file has the full
    `ProgressListener` pattern.
-3. A separate `cancel_job(&self, job_id: String)` that the platform calls from another thread
-   while `run_job` blocks. It reaches the job's cancel flag without holding a lock on the job.
+3. A job handle returned by reservation. The platform calls `handle.cancel_job()` from
+   another thread while `run_job` blocks. The method stores directly to this job's atomic flag.
 
 The `ffi-error-progress-cancel` skill owns the job registry design: reservation before launch,
 pre-cancel, duplicate rejection, a TTL for abandoned reservations, and RAII removal. Two rules
 come from the UniFFI boundary itself:
 
-- `cancel_job` has no `Result`, so a panic in it ends a Swift app with a fatal error. Recover
-  lock poison with `PoisonError::into_inner` in every non-throwing export. Do the same in a
-  `Drop` that removes a registry entry: a second panic during unwinding aborts the process.
+- `cancel_job` has no `Result`, so a panic in it ends a Swift app with a fatal error. Use an atomic
+  store in this method. Recover registry lock poison with `PoisonError::into_inner` in a
+  `Drop` that removes an entry: a second panic during unwinding aborts the process.
 - The cancel flag is an `AtomicBool`, not a `Mutex<bool>`, because the worker reads it on
   the hot loop. `Relaxed` is correct only when the flag alone decides and publishes no other
   data. The `memory-model` skill has the ordering argument: use `Release`/`Acquire` when the
@@ -226,7 +226,7 @@ Give the string a distinct foreign type name with `uniffi::custom_newtype!(SpecJ
 Expose whole operations, not fine-grained getters.
 
 - Good: `inspect(path)`, `render_preview(request)`, `run_job(request, listener)`,
-  `cancel_job(id)`.
+  `handle.cancel_job()`.
 - Bad: `get_width()`, `get_pixel(x, y)`, `set_option(key, value)`. Each one is a full
   boundary crossing and a foreign runtime transition.
 

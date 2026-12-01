@@ -43,7 +43,8 @@ isolated login homes of the cross-agent outcome runner (below). The CLIs run wit
 all skills, commands, plugins, apps, and hooks off, so the listing in the prompt is the only one
 they see. A batch that fails counts its prompts as wrong, and the result says how many failed.
 
-A run sends batches of 22 prompts with the full listing, asks for a first and a second choice
+The runner shuffles requests and gives each one a batch-local ID such as `q1`. It restores the
+corpus ID locally when it scores the response. A run sends batches of 22 prompts with the full listing, asks for a first and a second choice
 from a closed list of skill names plus `none`, and writes `routing-<provider>-<model>-<date>.json`
 next to the runner (git ignores it). `--truncate N` keeps the first N characters of each
 description, which approximates a client that keeps only a prefix. `check.sh` runs `--lint` and
@@ -200,24 +201,35 @@ uv run --with pyyaml python3 evals/outcome/cross_agent.py report --out "$OUT"
   and reference fixes, out of every agent's reach.
 - The probe. `probe` turns off every plugin that the Claude account syncs into the login home,
   then asks each configuration twice which skills it can load. It fails unless the catalog is
-  present only in the skills arm, the two Claude arms match exactly outside the catalog, Codex
+  complete in each skills-arm observation and absent in the control arm, the two Claude arms match exactly outside the catalog, Codex
   names nothing outside the catalog and its built-in `.system` set, and no unexpected plugin, MCP
   server, or memory file loads. `run` refuses to start without a passing probe in `$OUT`. What
-  stays in both arms alike: Claude's built-in skills and the skills that the account syncs, and
+  the probe checks differs by client. It reads the initial inventory for Claude and the returned
+  list of names for Codex. An incomplete answer fails the probe. What stays in both arms alike: Claude's built-in skills and the skills that the account syncs, and
   Codex's built-in skills.
+- The owning-skill count uses successful Skill and file-read tool results. Shell evidence requires
+  a successful single-file `cat`, `head`, `tail`, or `sed -n` display with output. Other shell
+  forms can undercount reads. The report recalculates older counts from recorded events when
+  it has the catalog snapshot. Runs without this evidence stay out of the load denominator.
 - Routes. The children get a built environment with no API key, base-URL override, or
   cloud-provider route, and a neutral git identity with signing off. `preflight` refuses a shell
   that has a route. Cost fields are the CLIs' estimates; they do not measure subscription quota.
 - Grading. The runner scores the `regex` and `tool_used` graders itself; `tool_used` sees shell
   commands only. One Claude judge scores the judged criteria of each run in one call, under a
-  label derived from the seed and the run, from a record with the skill loads removed, and with
+  label derived from the seed recorded in `environment.json` and the run, from a record with the skill loads removed, and with
   paths, agent and model names, and catalog skill names redacted. The judge sees the final diff
   of the workspace rather than each edit, because Codex reports an edit by path only.
 - Restart. `run` and `grade` skip finished work. A run that ends in an error, or stalls on a
   usage limit, is retried on the next `run`; a timeout is a result. Ctrl-C stops every running
-  agent. `run` refuses an output directory whose catalog, CLI versions, or models changed.
+  agent. At the first run, `$OUT/case-inputs` receives the case definitions, scaffolds, fixtures,
+  and graders. Each run uses that copy. A change in case inputs, CLI versions, model, or seed
+  requires a new output directory. Old experiments without case snapshots still support grading
+  and reporting. They cannot establish the inputs needed to resume agent runs.
+- Each case, configuration, and run number has one grade file. If two files hold the same run,
+  `grade` and `report` list both paths and stop. Inspect the files before moving the superseded
+  file out of `grades/`.
 - Re-grade. After a grader changes, `grade --regrade <name>,<name>` judges only those graders
-  again on the recorded runs, with no new agent run. Each verdict records a hash of its grader
+  again on the recorded runs using the original task prompt and updated grader definitions. Each verdict records a hash of its grader
   definition (`revision`). A grader is judged again only when that hash differs from the
   current definition, so a rerun of the same command resumes and a second change starts a new
   re-grade. A verdict from a grade file without `revision` is always judged again. Each judge

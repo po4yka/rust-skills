@@ -54,6 +54,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import statistics
@@ -124,18 +125,18 @@ def load_toml(path: Path) -> dict:
         return tomllib.load(handle)
 
 
-def catalog_names() -> list[str]:
-    return sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md"))
+def catalog_names(directory: Path = SKILLS) -> list[str]:
+    return sorted(p.parent.name for p in directory.glob("*/SKILL.md"))
 
 
 GRADER_TYPES = {"regex", "tool_used", "llm", "tool_order", "file_exists", "baseline"}
 RUNNER_TYPES = {"regex", "tool_used", "llm"}
 
 
-def load_case(name: str) -> dict:
+def load_case(name: str, root: Path | None = None) -> dict:
     """Returns case.yaml with the graders of graders/*.md appended. Fails on any it cannot read."""
     yaml = yaml_module()
-    case_dir = HERE / name
+    case_dir = (root or HERE) / name
     case = yaml.safe_load((case_dir / "case.yaml").read_text(encoding="utf-8"))
     graders = list(case.get("graders", []))
     for path in sorted((case_dir / "graders").glob("*.md")):
@@ -155,8 +156,8 @@ def load_case(name: str) -> dict:
     return case
 
 
-def case_names(pattern: str) -> list[str]:
-    names = sorted(load_toml(CASES)["cases"])
+def case_names(pattern: str, root: Path | None = None) -> list[str]:
+    names = sorted(load_toml(root / "cases.toml" if root else CASES)["cases"])
     return [n for n in names if fnmatch.fnmatch(n, pattern)]
 
 
@@ -193,6 +194,34 @@ def snapshot(out: Path) -> Path:
         (staging / "COMMIT").write_text(catalog_commit() + "\n")
         staging.rename(catalog)
     return catalog
+
+
+def case_digest(root: Path) -> str:
+    digest = hashlib.sha256(PREAMBLE.encode())
+    for file in sorted(p for p in root.rglob("*") if p.is_file()):
+        digest.update(file.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+        digest.update(bytes([bool(file.stat().st_mode & 0o111)]))
+    return digest.hexdigest()
+
+
+def freeze_cases(out: Path) -> str:
+    """Capture all case inputs once. Resume only with the same definitions and fixtures."""
+    target = out / "case-inputs"
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        current = Path(tmp) / "cases"
+        current.mkdir()
+        shutil.copy2(CASES, current / "cases.toml")
+        for name in case_names("*", current):
+            shutil.copytree(HERE / name, current / name,
+                            ignore=shutil.ignore_patterns("target", "__pycache__", ".git"))
+        revision = case_digest(current)
+        if target.is_dir():
+            if revision != case_digest(target):
+                raise ValueError("case inputs changed since this experiment started; use a new --out")
+        else:
+            current.rename(target)
+    return revision
 
 
 # --- environment ---------------------------------------------------------------------------------
@@ -378,9 +407,11 @@ def normalize_claude(events: list[dict]) -> dict:
             for item in event.get("message", {}).get("content", []) or []:
                 if isinstance(item, dict) and item.get("type") == "tool_result":
                     action = pending.get(item.get("tool_use_id", ""))
-                    if action is not None and action["kind"] == "command":
-                        action["output"] = tool_result_text(item.get("content"))
-                        action["error"] = bool(item.get("is_error"))
+                    if action is not None:
+                        action["completed_ok"] = not bool(item.get("is_error"))
+                        if action["kind"] == "command":
+                            action["output"] = tool_result_text(item.get("content"))
+                            action["error"] = bool(item.get("is_error"))
         elif kind == "result":
             final = event.get("result") or ""
             failed = bool(event.get("is_error")) or event.get("subtype") not in (None, "success")
@@ -441,6 +472,7 @@ def normalize_codex(events: list[dict], final_text: str) -> dict:
                 "kind": "command", "command": unwrap_command(item.get("command", "")),
                 "output": item.get("aggregated_output", ""),
                 "error": item.get("exit_code") not in (0, None),
+                "completed_ok": item.get("exit_code") == 0,
             })
         elif item_kind == "file_change":
             for change in item.get("changes") or []:
@@ -453,18 +485,46 @@ def normalize_codex(events: list[dict], final_text: str) -> dict:
     return {"actions": actions, "final": final, "usage": usage, "failed": failed}
 
 
-SKILL_PATH = re.compile(r"(?:\.agents/skills|/skills)/([a-z0-9-]+)/(?:SKILL\.md|references/)")
+SKILL_PATH = re.compile(r"(?:^|/)skills/([a-z0-9-]+)/(?:SKILL\.md|references/[^/]+\.md)$")
+
+
+def shell_read_path(action: dict) -> str:
+    """Return the file from a successful, single-file display command with visible output."""
+    if not action["output"].strip():
+        return ""
+    try:
+        lexer = shlex.shlex(action["command"], posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = list(lexer)
+    except ValueError:
+        return ""
+    if len(words) < 2 or any(word in {";", "&&", "||", "|", "&", ">", ">>", "<"} for word in words):
+        return ""
+    command = Path(words[0]).name
+    options = words[1:-1]
+    if command == "cat" and options in ([], ["--"], ["-n"]):
+        return words[-1]
+    if command in ("head", "tail") and (not options or re.fullmatch(r"(?:-n ?|-)[0-9]+", " ".join(options))):
+        return words[-1]
+    if command == "sed" and len(options) == 2 and options[0] == "-n":
+        if re.fullmatch(r"\d+(?:,(?:\d+|\$))?p", options[1]):
+            return words[-1]
+    return ""
 
 
 def skills_loaded(actions: list[dict], names: set[str]) -> list[str]:
-    """Catalog skills that a run loaded: a Skill tool call, or a read of a skill file."""
-    found = []
+    """Count successful Skill or Read results and confirmed shell reads of a catalog file."""
+    found = set()
     for action in actions:
+        if not action.get("completed_ok"):
+            continue
         if action["kind"] == "skill":
-            found.append(action["name"])
-        text = action.get("command", "") + " " + action.get("path", "")
-        found += SKILL_PATH.findall(text)
-    return sorted({n for n in found if n in names})
+            found.add(action["name"])
+        elif action["kind"] in ("read", "command"):
+            path = action["path"] if action["kind"] == "read" else shell_read_path(action)
+            if match := SKILL_PATH.search(path):
+                found.add(match.group(1))
+    return sorted(found & names)
 
 
 AGENT_WORDS = re.compile(
@@ -736,6 +796,11 @@ def probe_once(config: str, args: argparse.Namespace, label: str) -> dict:
             and bool(norm["final"].strip()), "seen": sorted(seen), **extra}
 
 
+def missing_inventory(config: str, seen: list[str], names: set[str]) -> list[str]:
+    missing = names.difference(seen)
+    return [f"{config}: missing catalog skills {sorted(missing)}"] if missing else []
+
+
 def judge_probe(results: dict[str, dict], names: set[str], user_names: set[str],
                 codex_system: set[str]) -> list[str]:
     """Pure check of probe results. Returns the failures.
@@ -753,8 +818,7 @@ def judge_probe(results: dict[str, dict], names: set[str], user_names: set[str],
         for result in pair.values():
             if not result["ok_run"]:
                 failures.append(f"{result['config']}: the probe run failed")
-        if len(set(with_s["seen"]) & names) < len(names) - 4:
-            failures.append(f"{agent}-skills: sees {len(set(with_s['seen']) & names)}/{len(names)} catalog skills")
+        failures.extend(missing_inventory(f"{agent}-skills", with_s["seen"], names))
         if set(without["seen"]) & names:
             failures.append(f"{agent}-none: sees catalog skills {sorted(set(without['seen']) & names)}")
         background = (set(with_s["seen"]) - names, set(without["seen"]) - names)
@@ -783,8 +847,8 @@ def probe(args: argparse.Namespace) -> int:
     """Finds account-synced Claude plugins, turns them off for every Claude run, then asks each
     configuration what it can load, twice, and requires the arms to differ only in the catalog."""
     args.out.mkdir(parents=True, exist_ok=True)
-    snapshot(args.out)
-    names = set(catalog_names())
+    catalog = snapshot(args.out)
+    names = set(catalog_names(catalog / "skills"))
     user_names = {p.name for d in (Path.home() / ".claude/skills", Path.home() / ".agents/skills",
                                    Path.home() / ".codex/skills") if d.is_dir() for p in d.iterdir()}
     codex_system = {p.name for p in (args.codex_home / "skills/.system").glob("*") if p.is_dir()}
@@ -840,7 +904,7 @@ def run_one(case_name: str, config: str, k: int, args: argparse.Namespace,
         return "skipped"
     agent = CONFIGS[config][0]
     with gates[agent]:
-        case = load_case(case_name)
+        case = load_case(case_name, args.out / "case-inputs")
         prepare_run_dir(config, case, run_dir, args.out / "catalog")
         prompt = PREAMBLE + case["execution"]["prompt"].strip()
         cmd, env = agent_command(config, case, run_dir, args, prompt)
@@ -861,7 +925,7 @@ def run_one(case_name: str, config: str, k: int, args: argparse.Namespace,
     meta = {
         "case": case_name, "config": config, "run": k, "status": status, "exit_code": code,
         "seconds": round(seconds, 1), "usage": norm["usage"],
-        "skills_loaded": skills_loaded(norm["actions"], set(catalog_names())),
+        "confirmed_skill_loads": skills_loaded(norm["actions"], set(catalog_names(args.out / "catalog/skills"))),
         "claude_model": args.claude_model, "codex_model": args.codex_model or "default",
     }
     meta_path.write_text(json.dumps(meta, indent=1))
@@ -894,8 +958,29 @@ def run(args: argparse.Namespace) -> int:
     if not probed.get("ok") or not set(args.agents.split(",")) <= set(probed.get("agents", [])):
         say(f"run: no passing probe for {args.agents} in {args.out}; run `probe` first")
         return 1
-    info = environment(args)
+    # Older probes allowed four omissions. Check the saved observations before spending a run.
+    names = set(catalog_names(args.out / "catalog/skills"))
+    for attempt in ("first", "second"):
+        path = args.out / f"probe-{attempt}.json"
+        results = json.loads(path.read_text()) if path.is_file() else {}
+        for agent in args.agents.split(","):
+            config = f"{agent}-skills"
+            if config not in results or not names:
+                say(f"run: missing {config} inventory for {attempt} probe or empty catalog snapshot")
+                return 1
+            if problems := missing_inventory(config, results[config]["seen"], names):
+                say(f"run: {attempt} probe: {problems[0]}")
+                return 1
     env_file = args.out / "environment.json"
+    if env_file.is_file() and not (args.out / "case-inputs").is_dir():
+        say("run: no saved case inputs for this experiment; use a new --out")
+        return 1
+    try:
+        revision = freeze_cases(args.out)
+    except ValueError as error:
+        say(f"run: {error}")
+        return 1
+    info = {**environment(args), "case_inputs_sha256": revision}
     if env_file.is_file():
         before = json.loads(env_file.read_text())
         changed = {k for k in info if before.get(k) != info[k]}
@@ -1093,17 +1178,47 @@ def merge_regrade(stored: dict, fresh: dict, case: dict) -> dict:
             "regraded": sorted(set(stored.get("regraded", [])) | set(fresh["verdicts"]))}
 
 
+def saved_grades(out: Path, cases) -> dict:
+    """Index grade files by run identity. Historical label seeds can give one run two files."""
+    found = {}
+    for case_name in cases:
+        for path in sorted((out / "grades" / case_name).glob("run-*.json")):
+            data = json.loads(path.read_text())
+            if data["case"] != case_name:
+                raise ValueError(f"{path} belongs to case {data['case']}")
+            key = (case_name, data["config"], data["run"])
+            if key in found:
+                raise ValueError(f"duplicate grades for {key}: {found[key][0]} and {path}")
+            found[key] = (path, data)
+    return found
+
+
 def grade(args: argparse.Namespace) -> int:
     names = catalog_names()
     problems = 0
     regrade = {s.strip() for s in args.regrade.split(",") if s.strip()}
-    cases = {name: load_case(name) for name in case_names(args.case)}
+    frozen = args.out / "case-inputs" if (args.out / "case-inputs").is_dir() else None
+    cases = {name: load_case(name, frozen) for name in case_names(args.case, frozen)}
+    if frozen and regrade:
+        # Judge the task the agent received, even when the operator updates a criterion.
+        for name, case in cases.items():
+            case["graders"] = load_case(name)["graders"]
     if not cases:
         say(f"grade: no case matches {args.case!r}")
         return 2
     known = {g["name"] for case in cases.values() for g in scored_graders(case)}
     if unknown := regrade - known:
         say(f"grade: unknown scored grader(s) for the selected cases: {', '.join(sorted(unknown))}")
+        return 2
+    env_path = args.out / "environment.json"
+    seed = json.loads(env_path.read_text()).get("seed") if env_path.is_file() else None
+    if not isinstance(seed, str):
+        say("grade: environment.json has no experiment seed")
+        return 2
+    try:
+        existing = saved_grades(args.out, cases)
+    except ValueError as error:
+        say(f"grade: {error}")
         return 2
     for case_name, case in cases.items():
         revisions = {g["name"]: grader_revision(g) for g in scored_graders(case)}
@@ -1112,17 +1227,19 @@ def grade(args: argparse.Namespace) -> int:
             meta = json.loads(meta_path.read_text())
             if meta["status"] not in ("done", "timeout"):
                 continue
-            label = label_for(args.seed, case_name, meta["config"], meta["run"])
+            key = (case_name, meta["config"], meta["run"])
+            label = label_for(seed, *key)
             out = args.out / "grades" / case_name / f"{label}.json"
             stored, only = None, None
-            if out.is_file():
-                stored = json.loads(out.read_text())
-                if (stored.get("config"), stored.get("run")) != (meta["config"], meta["run"]):
-                    stored = None
-                else:
-                    only = stale_graders(stored, subset, revisions)
-                    if not only:
-                        continue
+            if key in existing:
+                out, stored = existing[key]
+                label = out.stem
+                only = stale_graders(stored, subset, revisions)
+                if not only:
+                    continue
+            elif out.exists():
+                say(f"grade: label collision at {out} for {key}")
+                return 2
             try:
                 result = grade_one(case, meta_path.parent, args, names, only=only)
                 if stored:
@@ -1175,9 +1292,13 @@ def ask_judge(prompt: str, args: argparse.Namespace) -> list[dict] | None:
 
 def report(args: argparse.Namespace) -> int:
     configs = list(CONFIGS)
-    selected = case_names(args.case)
-    grades = [json.loads(p.read_text()) for p in (args.out / "grades").glob("*/run-*.json")]
-    grades = [g for g in grades if g["case"] in selected]
+    frozen = args.out / "case-inputs" if (args.out / "case-inputs").is_dir() else None
+    selected = case_names(args.case, frozen)
+    try:
+        grades = [data for _, data in saved_grades(args.out, selected).values()]
+    except ValueError as error:
+        say(f"report: {error}")
+        return 2
     lines = ["| Case | " + " | ".join(configs) + " |", "| --- |" + " ---: |" * len(configs)]
     totals = {c: [0, 0] for c in configs}
     per_grader: dict[str, dict[str, list[int]]] = {}
@@ -1200,9 +1321,21 @@ def report(args: argparse.Namespace) -> int:
     for name, row in per_grader.items():
         detail.append(f"| {name} | " + " | ".join(fmt(row[c]) for c in configs) + " |")
 
-    runs = [json.loads(p.read_text()) for p in (args.out / "runs").glob("*/*/*/meta.json")]
-    runs = [m for m in runs if m["case"] in selected]
-    owner = {n: load_toml(CASES)["cases"][n]["skill"] for n in selected}
+    runs = []
+    names = set(catalog_names(args.out / "catalog/skills"))
+    for path in (args.out / "runs").glob("*/*/*/meta.json"):
+        meta = json.loads(path.read_text())
+        if meta["case"] not in selected:
+            continue
+        if "confirmed_skill_loads" not in meta:
+            events = read_jsonl(path.parent / "events.jsonl")
+            if names and events:
+                norm = (normalize_claude(events) if CONFIGS[meta["config"]][0] == "claude"
+                        else normalize_codex(events, ""))
+                meta["confirmed_skill_loads"] = skills_loaded(norm["actions"], names)
+        runs.append(meta)
+    catalog_cases = load_toml(frozen / "cases.toml" if frozen else CASES)["cases"]
+    owner = {n: catalog_cases[n]["skill"] for n in selected}
     expected = len(selected) * args.runs
     ops = ["| Configuration | Graded / expected | Timeouts | Errors | Owning skill loaded | Median seconds |",
            "| --- | ---: | ---: | ---: | ---: | ---: |"]
@@ -1211,10 +1344,12 @@ def report(args: argparse.Namespace) -> int:
         if not mine:
             continue
         graded = sum(1 for g in grades if g["config"] == c)
-        loaded = sum(1 for m in mine if owner[m["case"]] in m["skills_loaded"])
+        observed = [m for m in mine if "confirmed_skill_loads" in m]
+        loaded = sum(owner[m["case"]] in m["confirmed_skill_loads"] for m in observed)
+        load_rate = f"{loaded}/{len(observed)}" if observed else "unavailable"
         median = statistics.median(m["seconds"] for m in mine)
         ops.append(f"| {c} | {graded}/{expected} | {sum(m['status'] == 'timeout' for m in mine)} | "
-                   f"{sum(m['status'] == 'error' for m in mine)} | {loaded}/{len(mine)} | {median:.0f} |")
+                   f"{sum(m['status'] == 'error' for m in mine)} | {load_rate} | {median:.0f} |")
 
     text = "\n".join(["## Scored graders passed", "", *lines, "", "## Per grader", "", *detail,
                       "", "## Runs", "", *ops, ""])
@@ -1248,7 +1383,7 @@ def main() -> int:
     parser.add_argument("--claude-model", default=DEFAULT_CLAUDE_MODEL)
     parser.add_argument("--codex-model", default="", help="default: the Codex login's default model")
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
-    parser.add_argument("--seed", default="outcome-v1", help="seed of the blind labels")
+    parser.add_argument("--seed", default="outcome-v1", help="with run: save the seed for blind grade labels")
     parser.add_argument("--dry-run", action="store_true", help="with run: build workspaces, start nothing")
     parser.add_argument("--regrade", default="",
                         help="with grade: comma-separated graders to judge again where their definition changed")

@@ -83,8 +83,8 @@ displays the number, `Release`/`Acquire` when the reader then reads the state
 that the number refers to. A progress callback or a channel needs no ordering
 choice. The `ffi-error-progress-cancel` skill, when it is
 installed, covers cancellation and progress across a foreign function interface; its
-rule is one cancel path per bridge, where only `awaitClose` (Kotlin) and
-`onTermination` (Swift) call `cancelJob`.
+job handle signals the same atomic flag from `awaitClose` on Kotlin or from
+`onTermination` and consumer scope cleanup on Swift.
 
 ## Pattern 4: reference counting
 

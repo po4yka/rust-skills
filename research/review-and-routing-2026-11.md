@@ -56,6 +56,10 @@ Findings:
 
 ## Subscription routing
 
+**Withdrawn as a routing benchmark.** The runner sent corpus IDs to the model. Each ID named
+the expected skill on positive requests and the skill to exclude on near-misses. The table
+records the original answers. A new blind run is required to measure selection accuracy.
+
 | Agent | Positives top-1 | Positives top-2 | Near-misses top-1 | Failed batches |
 | --- | ---: | ---: | ---: | ---: |
 | Claude Code, `claude-opus-5-5` | 0.996 | 0.996 | 0.957 | 0 |
@@ -72,8 +76,8 @@ runs on both agents. The misses, each in both runs unless noted:
 | rust-crate-architecture-p2, rust-performance-p2 | their skills | cargo-workflows | Codex, one run each | second choice correct for rust-performance |
 | rust-pattern-semantics-n1, rust-panic-safety-n1 (near-misses) | rust-discipline | rust-lints, rust-code-style | both | The labels expect `rust-discipline`; both agents agree on another skill. Review the labels |
 
-There is no earlier subscription routing run to compare against, so this table is a baseline, not
-evidence that the description trims of this change cost anything. The trims removed no token that
+There is no earlier subscription routing run to compare against, and the exposed IDs prevent this table from serving
+as a baseline. The trims removed no token that
 a routing prompt uses, except `checked-in`, which went back.
 
 ## What this does not prove

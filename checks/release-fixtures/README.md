@@ -26,7 +26,7 @@ the never-fallback lint. The explicit type is the application fix.
 
 The runner creates small Cargo packages in a temporary directory. They test
 `unused_dependencies`, generated-artifact selection across profiles and features,
-minimum publish age, and rustdoc table diagnostics. A loopback sparse registry
+patched workspace dependency edges, minimum publish age, and rustdoc table diagnostics. A loopback sparse registry
 serves valid generated `.crate` archives with old, current, and missing `pubtime`
 values. No public registry is contacted by these Cargo policy tests. Cargo home,
 build output, and environment are isolated from user credentials and flags.

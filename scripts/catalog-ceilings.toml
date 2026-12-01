@@ -2,7 +2,7 @@
 # the validator fails when a listed value grows, and asks for the entry to be
 # lowered or removed when it shrinks. Never raise an entry to make a change
 # pass; move material to references/ or shorten the text instead. check.sh
-# compares this file with the merge base (--ceilings-base), so an added or
+# compares this file with the CI base commit (--ceilings-base), so an added or
 # raised entry fails CI. One exception, checked there too: a change that
 # resolves a cross-bundle reference may raise that skill's body_tokens by up
 # to 60 per resolved reference, the size of one fallback sentence.
