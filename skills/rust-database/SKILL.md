@@ -184,9 +184,9 @@ state on every attempt.
 
 Never retry automatically, because the outcome is permanent, the caller gave
 up, or a repeat can apply the effect twice: a domain constraint violation;
-invalid SQL, data, permission, or schema; cancellation, a statement timeout
-(PostgreSQL `57014`), or an exhausted deadline; an unknown commit outcome; a
-transaction that performed a non-idempotent external effect.
+invalid SQL, data, permission, or schema; cancellation, a statement timeout,
+or an exhausted deadline; an unknown commit outcome; a transaction that
+performed a non-idempotent external effect.
 
 Count the first execution as attempt one. Use a small attempt maximum, the
 operation deadline, and jittered exponential backoff. Release the transaction

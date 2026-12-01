@@ -40,8 +40,10 @@ deadlock-victim error.
 Retryable examples: PostgreSQL SQLSTATE `40001` and `40P01`, MySQL error `1213`
 (SQLSTATE `40001`), and SQLite `SQLITE_BUSY`.
 
-Report a lock-wait timeout (PostgreSQL `55P03`, MySQL `1205`) by default. Retry
-it only after a full rollback, inside the remaining caller deadline and attempt
+Report a confirmed lock-wait timeout (for example MySQL `1205`) by default.
+In PostgreSQL, `55P03` also covers an immediate `NOWAIT` refusal. Classify it
+as a lock conflict until the call site can identify a timeout. Retry a timeout
+only after a full rollback, inside the remaining caller deadline and attempt
 limit. MySQL `1205` rolls back only the statement by default
 (`innodb_rollback_on_timeout=OFF`), so roll back the transaction before you act
 on it. PostgreSQL documents that `23505` or `23P01` can be a serialization
@@ -64,8 +66,9 @@ enum DbFailure {
     DeadlockVictim,
     Constraint,
     Timeout,
+    LockUnavailable,
+    QueryCanceled,
     CommitOutcomeUnknown,
-    Cancelled,
     Other,
 }
 
@@ -73,7 +76,10 @@ fn classify_postgres(sqlstate: &str) -> DbFailure {
     match sqlstate {
         "40001" => DbFailure::Serialization,
         "40P01" => DbFailure::DeadlockVictim,
-        "57014" | "55P03" | "25P03" | "25P04" => DbFailure::Timeout,
+        "57014" => DbFailure::QueryCanceled,
+        "55P03" => DbFailure::LockUnavailable,
+        "25P03" | "25P04" => DbFailure::Timeout,
+        "08007" => DbFailure::CommitOutcomeUnknown,
         // A prefix is safe only for a bucket that is never retried.
         code if code.starts_with("23") => DbFailure::Constraint,
         _ => DbFailure::Other,
@@ -89,17 +95,23 @@ fn main() {
     assert_eq!(classify_postgres("40001"), DbFailure::Serialization);
     assert_eq!(classify_postgres("40003"), DbFailure::Other);
     assert_eq!(classify_postgres("23505"), DbFailure::Constraint);
-    assert_eq!(classify_postgres("57014"), DbFailure::Timeout);
+    assert_eq!(classify_postgres("57014"), DbFailure::QueryCanceled);
+    assert_eq!(classify_postgres("55P03"), DbFailure::LockUnavailable);
+    assert_eq!(classify_postgres("25P04"), DbFailure::Timeout);
+    assert_eq!(classify_postgres("08007"), DbFailure::CommitOutcomeUnknown);
     assert!(can_retry(DbFailure::Serialization, 1, 3));
     assert!(can_retry(DbFailure::DeadlockVictim, 2, 3));
     assert!(!can_retry(DbFailure::Serialization, 3, 3));
     assert!(!can_retry(DbFailure::Constraint, 1, 3));
     assert!(!can_retry(DbFailure::Timeout, 1, 3));
     assert!(!can_retry(DbFailure::CommitOutcomeUnknown, 1, 3));
-    assert!(!can_retry(DbFailure::Cancelled, 1, 3));
+    assert!(!can_retry(DbFailure::QueryCanceled, 1, 3));
+    assert!(!can_retry(DbFailure::LockUnavailable, 1, 3));
 }
 ```
 
-`CommitOutcomeUnknown` and `Cancelled` have no SQLSTATE. The call site sets
-them, because only it knows whether `COMMIT` was in flight or the caller gave
-up.
+Use the [PostgreSQL SQLSTATE definitions](https://www.postgresql.org/docs/current/errcodes-appendix.html)
+for the server condition. Both an explicit cancel and `statement_timeout` can
+return `57014`. Use caller cancellation, deadline, and lock policy information
+when reporting a more specific cause. If the connection fails during `COMMIT`,
+report an unknown outcome even if the driver received no SQLSTATE.
