@@ -269,8 +269,8 @@ Tests: `scripts/test_agent_hook.py`.
 A value already over a limit sits in `scripts/catalog-ceilings.toml`. The validator fails when it
 grows and warns when it shrinks; then lower the entry, or remove it once the value is under the
 limit. Never raise an entry to make a change pass. `check.sh` runs the validator with
-`--ceilings-base` set to the merge base of `HEAD` and `origin/main`, so an added or raised entry
-fails CI; a local clone without `origin/main` skips that comparison and says so. The one
+`--ceilings-base` set to the previous tip on a push to `main`. Other runs use the merge base
+of `HEAD` and `origin/main`. A local clone without `origin/main` reports a skipped comparison. The one
 exception is mechanical: a change that resolves cross-bundle references may raise that skill's
 `body_tokens` by up to 60 per resolved reference, the size of one fallback sentence. As of
 2026-11-12 no skill has a cross-bundle reference without a fallback, and `[cross_refs]` holds no

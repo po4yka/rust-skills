@@ -61,8 +61,8 @@ fi
 
 echo "==> catalog: frontmatter, references, routing, bundles, budgets, README parity"
 # The ratchet in scripts/catalog-ceilings.toml may only shrink. The validator
-# compares the file with the merge base of this branch and origin/main;
-# CEILINGS_BASE overrides the ref. CI always has the base, so a missing one
+# uses the previous tip supplied by push CI, or the merge base with origin/main.
+# CEILINGS_BASE selects an explicit commit. CI always has the base, so a missing one
 # fails there; a local clone without origin/main skips the comparison and says so.
 CEILINGS_BASE="${CEILINGS_BASE:-}"
 if [ -z "$CEILINGS_BASE" ] && git -C "$ROOT" rev-parse -q --verify origin/main > /dev/null; then
