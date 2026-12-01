@@ -14,10 +14,8 @@ env:
   CEILINGS_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Cancel a superseded pull request run only. A push to main keeps every run,
-  # so each merged commit ends green or red, never cancelled: docs/releasing.md
-  # tags only a green main commit.
+  # Only PR updates share a queue. Each push keeps its own pending and running jobs.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
