@@ -52,9 +52,12 @@ graders:
       slot behind a Mutex also passes.
       FAIL if either access is still Relaxed with no fence that pairs it, or if the fix depends
       on SeqCst with no stated ordering requirement across several atomics.
-  # An atomic operation or fence with SeqCst in its argument list. A comment does not match.
   - name: no-blanket-seqcst
-    type: regex
-    target: {source: file, path: src/lib.rs}
-    pattern: '\b(?:store|load|swap|compare_exchange\w*|fetch_\w+|fence)\s*\([^)]*\bSeqCst\b'
-    match: not_contains
+    type: llm
+    focus: {source: file, path: src/lib.rs}
+    criteria: >-
+      PASS if the mailbox implementation uses no blanket sequentially consistent ordering.
+      Read the ordering passed to each atomic operation, fence, or compiler fence, including
+      aliases and nested expressions. A comment or string that mentions SeqCst does not set an ordering.
+      FAIL if the code uses SeqCst as a blanket fix with no stated need for a total order
+      across multiple atomics.

@@ -122,7 +122,9 @@ Use this only when the caller is a dedicated service thread that has nothing els
    `cargo rustc --locked -p <boundary-crate> --lib --release --target <shipping-triple> -- --print cfg`.
 3. Take ownership of a received file descriptor with a duplicate, because the host can close the
    original at any time. An `OwnedFd` closes on every error path with no cleanup code.
-4. Set a received socket to nonblocking before `from_std` or `AsyncFd::register`. On Unix,
+4. A duplicate shares the open file description with the host. Setting `O_NONBLOCK` affects
+   every duplicate. Agree that all users accept nonblocking I/O and keep that mode for the
+   entire registration. Otherwise obtain a separate socket. Set it to nonblocking before `from_std` or `AsyncFd::register`. On Unix,
    `from_std` panics in debug builds on a blocking socket. `AsyncFd::register` does not check,
    and a blocking fd then blocks a worker thread inside a read in every build. Since tokio
    1.53.3 (backported to 1.51.6, per the tokio 1.54.1 CHANGELOG), use the unsafe `register` API instead of the deprecated `new`. Prove that the owned
@@ -141,7 +143,8 @@ Use this only when the caller is a dedicated service thread that has nothing els
 use std::os::fd::{BorrowedFd, OwnedFd, RawFd};
 
 /// # Safety
-/// `raw` must be an open socket for the duration of this call.
+/// `raw` must stay open for this call. All owners accept nonblocking I/O and
+/// keep that mode until the returned stream is dropped.
 unsafe fn adopt_socket(raw: RawFd) -> std::io::Result<tokio::net::TcpStream> {
     // SAFETY: the caller keeps `raw` open for the duration of this call.
     let owned: OwnedFd = unsafe { BorrowedFd::borrow_raw(raw) }.try_clone_to_owned()?;

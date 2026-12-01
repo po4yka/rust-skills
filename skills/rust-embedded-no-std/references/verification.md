@@ -51,15 +51,15 @@ expected; do not fix that by adding a backend to its `Cargo.toml`.
 
 ## ELF inspection
 
-Inspect the final ELF. These `cargo-binutils` wrappers need
-`rustup component add llvm-tools`. If the workspace does not install them, use
-the matching LLVM tools from the pinned toolchain; do not add tools only to make
-command spelling uniform.
+Build the firmware with `cargo build --locked` as above. Set `elf` to that build's
+final ELF path. The `rust-*` wrappers from `cargo-binutils` inspect the artifact
+directly and require `rustup component add llvm-tools`. If the wrappers are
+unavailable, run the matching LLVM tools from the pinned toolchain.
 
 ```bash
-cargo size --release --target <target> --bin <firmware> -- -A
-cargo objdump --release --target <target> --bin <firmware> -- -h
-cargo nm --release --target <target> --bin <firmware> -- --size-sort
+rust-size -A "${elf:?}"
+rust-objdump -h "$elf"
+rust-nm --size-sort "$elf"
 ```
 
 ## Probe and hardware-in-the-loop

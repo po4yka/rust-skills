@@ -15,10 +15,12 @@ import platform
 import re
 import statistics
 import subprocess
+import tomllib
 import time
 
 ROOT = Path(__file__).resolve().parent
-RUST = ["rustc", "+1.100.0"]
+CHANNEL = tomllib.loads((ROOT.parent / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+RUST = ["rustc", f"+{CHANNEL}"]
 FLAGS = ["--edition=2024", "-Copt-level=3", "-Cdebuginfo=2", "-Cforce-frame-pointers=yes"]
 
 
@@ -58,7 +60,7 @@ def leaf_counts(profile, binary):
 
 def tools():
     version = run(RUST + ["-vV"]).stdout
-    require("release: 1.100.0\n" in version, version)
+    require(f"release: {CHANNEL}\n" in version, version)
     sysroot = Path(run(RUST + ["--print", "sysroot"]).stdout.strip())
     host = run(RUST + ["--print", "host-tuple"]).stdout.strip()
     directory = sysroot / "lib/rustlib" / host / "bin"

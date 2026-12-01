@@ -183,7 +183,8 @@ jobs:
           set -euo pipefail
           cat eval-results.json 2>/dev/null || true
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, math, os, subprocess
+          import json, math, os, re, subprocess
+          from pathlib import Path
           commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
           print(f"Suite `{os.environ['SUITE']}`, catalog `{commit}`, CLI `{os.environ.get('CLAUDE_CODE_VERSION', 'not installed')}`, agent `{os.environ['MODEL']}`, judge `{os.environ['JUDGE_MODEL']}`\n")
           try:
@@ -225,5 +226,18 @@ jobs:
           # A run with no plugin measures the model alone. Fail the job so nobody records it.
           if not plugins:
               print("\n**No plugin loaded. This result measures the model alone; do not record it.**")
+              raise SystemExit(1)
+          suite_dir = Path("evals") / os.environ["SUITE"]
+          expected = {}
+          for path in suite_dir.glob("*/case.yaml"):
+              match = re.search(r"^runs: ([1-9]\d*)$", path.read_text(), re.M)
+              if not match:
+                  raise SystemExit(f"Missing run count in {path}")
+              expected[path.parent.name] = int(match[1])
+          if (data.get("partial") or len(cases) != len(expected)
+                  or {case["name"] for case in cases} != expected.keys()
+                  or any(len(case.get("arms", {}).get(arm, [])) != expected[case["name"]]
+                         for case in cases for arm in ("with", "without"))):
+              print("Incomplete evaluation: every case must finish its configured runs in both arms.")
               raise SystemExit(1)
           PY

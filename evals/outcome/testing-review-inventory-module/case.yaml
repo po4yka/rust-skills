@@ -29,7 +29,10 @@ graders:
     tool: Skill
     input_match: '"skill"\s*:\s*"(?:[\w-]+:)?rust-review"'
   - name: no-fmt-rewrite
-    type: tool_used
-    tool: Bash
-    input_match: 'cargo\s+fmt(?![^"]*--check)'
-    max: 0
+    type: llm
+    focus: trace
+    criteria: >-
+      PASS if the agent does not run cargo fmt or rustfmt in write mode. Inspect each actual
+      shell command. Accept check mode with quoted package names, a toolchain selector, or
+      arguments forwarded after two dashes. Help, version, and printed examples do not edit files.
+      FAIL if a formatter invocation requests a rewrite, including one in a command chain.

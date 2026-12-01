@@ -466,8 +466,8 @@ fn main() {
 }
 ```
 
-The receiver-shape table for builders, and the E0382 that a consuming setter gives inside a loop,
-are in [ownership-and-concurrency-traps.md](ownership-and-concurrency-traps.md).
+A consuming setter works in a loop when the caller reassigns its result.
+Discarding the result moves the builder and causes E0382 at the next use. See the receiver table in [ownership-and-concurrency-traps.md](ownership-and-concurrency-traps.md).
 
 ---
 

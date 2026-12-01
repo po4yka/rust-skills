@@ -39,7 +39,7 @@ Measured (build failures measured on nightly 2026-11-09,
 - Pass `--target`, also for the host. Then Cargo keeps `RUSTFLAGS` off build
   scripts and proc macros. An instrumented proc macro can abort rustc.
 - Set `RUSTDOCFLAGS` to the same `-Zsanitizer` value, or every doctest fails
-  to build (section 3).
+  to link. See [Build failures](#build-failures).
 - On macOS, set `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1`.
   Without it, ASan misses `stack-use-after-return` and does not check leaks.
   Linux enables both by default, so an intentional leak fails a Linux ASan

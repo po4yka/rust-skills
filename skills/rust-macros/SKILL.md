@@ -1,6 +1,6 @@
 ---
 name: rust-macros
-description: Use when writing, debugging, or reviewing a Rust macro_rules! macro, a procedural macro (derive, attribute, or function-like) built on syn and quote, its $crate paths and trybuild compile-fail tests, or its facade and derive crate pair. Triggers on "cannot find macro in this scope", "recursion limit reached while expanding", "proc-macro derive panicked", "trailing semicolon in macro used in expression position", "cyclic package dependency", "write a derive macro", "proc macro", "macro hygiene", "fragment specifier", "syn 3", "cargo expand".
+description: Use when writing, debugging, or reviewing a Rust macro_rules! macro, a procedural macro (derive, attribute, or function-like) built on syn and quote, its $crate paths and trybuild compile-fail tests, or its facade and derive crate pair. Triggers on "cannot find macro in this scope", "recursion limit reached while expanding", "proc-macro derive panicked", "trailing semicolon in macro used in expression position", "write a derive macro", "proc macro", "macro hygiene", "fragment specifier", "syn 3", "cargo expand".
 license: BSD-3-Clause
 ---
 
@@ -33,7 +33,7 @@ E0658 on stable ([messages](references/declarative-macros.md#nightly-macro-synta
 | `error: cannot find macro ... in this scope` | [Scope is textual](#scope-is-textual) |
 | E0425 or E0433 in another crate from an exported macro, or `this error originates in the macro` on a caller's type | [Emit absolute paths](#emit-absolute-paths) |
 | E0425 with a macro-hygiene note, or E0428 from two invocations | [Hygiene stops at bindings](#hygiene-stops-at-bindings) |
-| ``$x:frag` is followed by ...``, `missing fragment specifier`, `no rules expected` when forwarding, or `recursion limit reached while expanding` | [Fragment specifiers](#fragment-specifiers) |
+| `is followed by` after a fragment specifier, `missing fragment specifier`, `no rules expected` when forwarding, or `recursion limit reached while expanding` | [Fragment specifiers](#fragment-specifiers) |
 | `error: trailing semicolon in macro used in expression position` | [Trailing semicolons](#a-trailing-semicolon-breaks-expression-position) |
 | `format argument must be a string literal`, or `there is no argument named` | [Build a format string](#build-a-format-string) |
 | A proc-macro crate error, a derive panic, or an undeclared helper attribute | [Procedural macro crates](#procedural-macro-crates) |
@@ -85,7 +85,7 @@ caller's imports and local items.
 | `derive` | `#[::core::derive(...)]` with `rust-version` 1.96+, else `#[::core::prelude::v1::derive(...)]` | 1.95 rejects `::core::derive` |
 
 Emit `::dep_name::` only for a crate the caller depends on directly, such as the facade. Never put `$crate::` before a path the caller passed
-as a metavariable. A missing `$crate` passes only where the item is already in scope. Read [references/declarative-macros.md](references/declarative-macros.md)#absolute-path-details) when you need the
+as a metavariable. Without `$crate`, the item must be in scope. Read [Absolute path details](references/declarative-macros.md#absolute-path-details) when you need the
 details or the reproduction. A derive follows the same rule with `::facade::Trait`; see
 [references/derive-macro-crates.md](references/derive-macro-crates.md).
 

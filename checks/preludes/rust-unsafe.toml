@@ -41,7 +41,7 @@ enum Error {
     InvalidRequest,
 }
 
-fn render_pixels(pixels: &mut [u8], width: u32, height: u32, spec: &str) -> Result<(), Error> {
+fn render_pixels(pixels: &mut [std::mem::MaybeUninit<u8>], width: u32, height: u32, spec: &str) -> Result<(), Error> {
     todo!()
 }
 

@@ -96,10 +96,10 @@ the ordering does not belong to one specific atomic access.
 
 | Call | Effect |
 |------|--------|
-| `fence(Ordering::Release)` | No earlier memory operation moves after the fence. |
-| `fence(Ordering::Acquire)` | No later memory operation moves before the fence. |
-| `fence(Ordering::AcqRel)` | Both directions. |
-| `fence(Ordering::SeqCst)` | Both directions plus participation in the SeqCst total order. |
+| `fence(Ordering::Release)` | Can publish earlier accesses through an atomic write after the fence. |
+| `fence(Ordering::Acquire)` | Can order later accesses after a publication observed by an atomic read before the fence. |
+| `fence(Ordering::AcqRel)` | Supplies the acquire and release effects above. |
+| `fence(Ordering::SeqCst)` | Also participates in the total order of sequentially consistent operations. |
 | `compiler_fence(...)` | Blocks compiler reordering only. Emits no CPU barrier. |
 
 - A fence synchronizes only through an atomic access. `fence(Release)` followed

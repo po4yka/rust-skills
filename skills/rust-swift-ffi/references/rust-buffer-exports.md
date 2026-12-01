@@ -34,18 +34,31 @@ impl RsBuffer {
     }
 }
 
+/// # Safety
+/// For a non-null descriptor with `0 < len <= capacity <= isize::MAX`, return the
+/// exact live allocation from `from_vec` once. No borrow or other owner may remain.
+/// The function ignores all other descriptor shapes without touching the pointer.
 #[unsafe(no_mangle)]
-pub extern "C" fn rs_buffer_release(buffer: RsBuffer) {
-    if buffer.ptr.is_null() {
+pub unsafe extern "C" fn rs_buffer_release(buffer: RsBuffer) {
+    if buffer.ptr.is_null() || buffer.len == 0 || buffer.len > buffer.capacity
+        || buffer.capacity > isize::MAX as usize
+    {
         return;
     }
-    if buffer.len > buffer.capacity {
-        return; // a changed value from C; log the contract violation and leak
+    if let Err(payload) = std::panic::catch_unwind(|| {
+        // SAFETY: the caller transfers the original Vec allocation and its exact
+        // length and capacity back to Rust. The shape checks cannot prove ownership.
+        drop(unsafe { Vec::from_raw_parts(buffer.ptr, buffer.len, buffer.capacity) });
+    }) {
+        let secondary = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            use std::io::Write;
+            let _ = std::io::stderr().write_all(b"panic during buffer release\n");
+            drop(payload);
+        }));
+        if let Err(secondary) = secondary {
+            let _leaked = std::mem::ManuallyDrop::new(secondary); // its destructor could panic again
+        }
     }
-    // SAFETY: outside this module only `from_vec` builds a non-null `RsBuffer`
-    // (private fields, not `Copy`), so the parts come from one `Vec` and are
-    // consumed once. A C caller must pass the unchanged value once.
-    drop(unsafe { Vec::from_raw_parts(buffer.ptr, buffer.len, buffer.capacity) });
 }
 
 /// # Safety
@@ -75,11 +88,16 @@ fn main() {
     assert_eq!(out.capacity, 64); // release needs the real capacity, not len
     // SAFETY: `out` keeps the allocation alive, and the callback only reads it.
     let owned = unsafe { with_borrowed(out.ptr, out.len, |bytes| bytes.to_vec()) };
-    rs_buffer_release(out);
+    // SAFETY: the borrow ended and the allocation has one owner.
+    unsafe { rs_buffer_release(out) };
     assert_eq!(owned, Some(b"ok".to_vec())); // the owned result survives release
-    rs_buffer_release(RsBuffer::from_vec(Vec::with_capacity(16)));
-    let changed_by_c = RsBuffer { ptr: ptr::NonNull::dangling().as_ptr(), len: 2, capacity: 1 };
-    rs_buffer_release(changed_by_c); // returns early; never reaches `from_raw_parts`
+    // SAFETY: from_vec returns the canonical empty descriptor.
+    unsafe { rs_buffer_release(RsBuffer::from_vec(Vec::with_capacity(16))) };
+    for (len, capacity) in [(2, 1), (0, 0), (1, usize::MAX)] {
+        let changed = RsBuffer { ptr: ptr::NonNull::dangling().as_ptr(), len, capacity };
+        // SAFETY: the shape is rejected before any access to the pointer.
+        unsafe { rs_buffer_release(changed) };
+    }
     // SAFETY: these cases return an empty slice or reject the pointer before a read.
     assert_eq!(unsafe { with_borrowed(ptr::null(), 0, |bytes| bytes.len()) }, Some(0));
     assert_eq!(unsafe { with_borrowed(ptr::null(), 4, |bytes| bytes.len()) }, None);
@@ -95,9 +113,9 @@ fn main() {
   function rebuilds the `Vec` with the real capacity. Do not rely on
   `shrink_to_fit` to make them equal: it does not guarantee
   `capacity == len`.
-- `rs_buffer_release` returns early for the null form and for
-  `len > capacity`, which `Vec::from_raw_parts` forbids. It never rebuilds a
-  `Vec` from either.
+- The release probe rejects malformed length and capacity values before deallocation.
+  A plausible descriptor still needs the original pointer and exact capacity. A second
+  release of a copied descriptor violates the contract.
 - `with_borrowed` maps every zero-length input to `&[]`, including a null pointer,
   and rejects a null pointer with a non-zero length. It never passes null to
   `slice::from_raw_parts`, which requires a non-null pointer even for length
@@ -115,5 +133,6 @@ fn main() {
   and `v.capacity()`.
 
 Add the operation's own size limit to `with_borrowed` before you build the slice.
-Wrap each export body in `catch_unwind` and return a reserved panic status; the
-`rust-panic-safety` skill, when it is installed, owns that guard.
+Use `catch_unwind` at each export. A fallible export returns its reserved panic status.
+A void export logs a caught panic and returns. The `rust-panic-safety` skill, when
+installed, covers `catch_unwind` and payload disposal.

@@ -1,5 +1,10 @@
 # Review checklist
 
+- [API design](#api-design)
+- [Panics, errors, and resources](#panics-errors-and-resources)
+- [Concurrency, unsafe, FFI, and lints](#concurrency-unsafe-ffi-and-lints)
+- [Trait and type-system traps](#trait-and-type-system-traps)
+
 The full-pass checklist for `rust-discipline`. Run it when a review request or a merge gate asks
 for a full pass over a Rust diff. For one changed signature, apply the API design group only.
 Every rule it names is stated in full in [`../SKILL.md`](../SKILL.md), in one of the other
@@ -7,7 +12,7 @@ reference files, or in the skill named on the question.
 
 If the answer to any question is yes, revise the change before you merge it.
 
-**API design**
+## API design
 
 1. Any `&String`, `&Vec<T>`, or `&PathBuf` parameter? Use `&str`, `&[T]`, `&Path`, or a named
    `<P: AsRef<..>>` generic.
@@ -30,17 +35,19 @@ If the answer to any question is yes, revise the change before you merge it.
    `pub(crate)` and export the safe wrapper. A `pub unsafe fn` moves the soundness proof to every
    caller [`rust-unsafe`].
 
-**Panics, errors, and resources**
+## Panics, errors, and resources
 
 9. Any new `.unwrap()` outside tests and `examples/`, any `.expect()` whose message states no
    invariant, or any `.lock()` with no stated poisoning policy?
-10. Any `Box<dyn std::error::Error>` returned from a library crate? [`rust-code-style`]
+10. Any `Box<dyn std::error::Error>` returned from a library crate? [`rust-error-handling`]
 11. Any raw `i32` file descriptor held across an error path? Any `Drop` impl with no documented
     field order?
 12. Any `_ =>` arm in a match over a crate-private enum? Any `downcast_ref` chain over a closed
     set of types?
 
-**Concurrency, unsafe, FFI, and lints** (owner skills in brackets)
+## Concurrency, unsafe, FFI, and lints
+
+Owner skills appear in brackets.
 
 13. Any allocation inside an event-loop tick, a per-item decode loop, or a parser hot path? Declare
     the buffer outside the loop and `clear` it each pass [`rust-hot-path`].
@@ -60,11 +67,13 @@ If the answer to any question is yes, revise the change before you merge it.
     `clippy::correctness` or `clippy::suspicious` finding? [`rust-lints`] Any new `deny.toml`
     exception with no reason [`rust-security`]?
 
-**Trait and type-system traps** (details in
+## Trait and type-system traps
+
+See
 [`type-and-trait-traps.md`](type-and-trait-traps.md),
 [`ownership-and-concurrency-traps.md`](ownership-and-concurrency-traps.md),
 [`trait-resolution.md`](trait-resolution.md), and
-[`data-shape-traps.md`](data-shape-traps.md))
+[`data-shape-traps.md`](data-shape-traps.md).
 
 20. Any `impl Drop` on a struct where a field must be consumed? Move `Drop` onto a one-field
     guard; make its field an `Option` only when the cleanup consumes it. Use `ManuallyDrop` only

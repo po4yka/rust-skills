@@ -13,9 +13,8 @@ Contents:
 ## Hold a glibc floor
 
 A `*-linux-gnu` binary needs the highest `GLIBC_x.y` symbol version it references. The loader
-reports a miss at start in the form `<binary>: <libc path>: version `GLIBC_2.34' not found
-(required by <binary>)`. Rust 1.99.1 supports glibc 2.17 and later on the
-tier 1 Linux GNU targets, so the floor comes from the build environment, not from Rust.
+reports a miss at start with the missing version, for example `GLIBC_2.34`, and the binary that requires it.
+Rust 1.99.1 supports glibc 2.17 and later on the tier 1 Linux GNU targets, so the floor comes from the build environment, not from Rust.
 
 Hold the floor with one of these:
 
@@ -23,16 +22,35 @@ Hold the floor with one of these:
 2. Build with `cargo zigbuild --target <triple>.<glibc>`.
 3. Ship a `*-linux-musl` binary, which has no glibc floor.
 
-Add a CI gate that reads the floor of each shipped binary and fails above the documented value:
+Set `bin` to the shipped dynamic glibc executable and `floor` to the oldest supported
+glibc version. Inspect the version requirements with GNU readelf and GNU sort:
 
 ```bash
-max=$(readelf -W --version-info "$bin" | grep -o 'Name: GLIBC_[0-9.]*' \
-  | sed 's/Name: GLIBC_//' | sort -uV | tail -1)
-printf '%s\n%s\n' "$max" "$floor" | sort -V -C || { echo "needs glibc $max > $floor"; exit 1; }
+set -euo pipefail
+export LC_ALL=C
+versions=$(readelf -W --version-info "${bin:?}")
+max=$(printf '%s\n' "$versions" | awk '{
+    for (i = 2; i <= NF; i++) {
+        if ($(i - 1) != "Name:" || $i !~ /^GLIBC_/) continue
+        if ($i !~ /^GLIBC_[0-9]+(\.[0-9]+)+$/) {
+            print "check named glibc requirement: " $i > "/dev/stderr"
+            exit 1
+        }
+        print substr($i, 7)
+    }
+}' | sort -V | tail -1)
+if [[ -z "$max" ]]; then
+    echo "no numeric glibc requirement in $bin" >&2
+    exit 1
+fi
+printf '%s\n%s\n' "$max" "${floor:?}" | sort -V -C || { echo "needs glibc $max > $floor"; exit 1; }
 ```
 
-Run the gate before `strip`. Then start the binary once on the oldest supported distribution. The
-gate proves the symbol versions only, not the kernel or CPU baseline.
+A named requirement such as `GLIBC_ABI_DT_RELR` needs a provider check on the oldest host.
+Ordinary stripping preserves dynamic version requirements. Run the gate on the final artifact.
+For an intentionally static executable, verify that its ELF has neither a program interpreter
+nor a needed shared library. Record the glibc check as inapplicable to that artifact.
+Start the binary on the oldest supported distribution to check the runtime.
 
 ## cross
 

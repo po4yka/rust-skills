@@ -127,4 +127,4 @@ fn main() {
 
 Write a named struct with a manual `Iterator` impl as soon as a caller needs `len()`, `.rev()`,
 or an independent `Clone`. The `Ids` struct in
-[size_hint is a contract](../SKILL.md#size_hint-is-a-contract) is that form.
+[An exact-size, double-ended iterator](impl-examples.md#an-exact-size-double-ended-iterator) is that form.

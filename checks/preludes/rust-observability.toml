@@ -69,7 +69,7 @@ items = '''
 use tracing::Level;
 pub enum FieldValue {
     Enum(&'static str),
-    Count(u64),
+    Count(u128),
     Flag(bool),
 }
 '''

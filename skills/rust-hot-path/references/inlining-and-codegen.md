@@ -387,7 +387,7 @@ requires.
 
 A loop that the compiler will not vectorize does not get faster from an attribute.
 
-Check the optimization level first. SKILL.md *Bounds checks* states the opt-level rule. Its
+Check the optimization level first. See [Bounds checks](#bounds-checks) for the optimization-level rule. Its
 source is `compiler/rustc_codegen_ssa/src/back/write.rs` at the 1.98.1 tag. Measured on 1.98.1
 with a `zip` loop that adds two `u32` slices: 5 NEON vector instructions at 2 and 3, and 0 at 1,
 `"s"`, and `"z"`.
@@ -543,7 +543,7 @@ pub fn iterated(v: &[u32]) -> u32 {
 }
 ```
 
-SKILL.md *Bounds checks* gives `as_chunks::<N>()` as a fourth shape, with the Clippy rule. The
+[Bounds checks](#bounds-checks) gives `as_chunks::<N>()` as a fourth shape, with the Clippy rule. The
 lint suggests `as_chunks::<N>().0`, and the `.1` half is the leftover that `remainder()` used to
 return. Below a `rust-version` of 1.88 Clippy stays silent and `as_chunks` is not available, so
 keep `chunks_exact`. For a size known only at run time, `chunks_exact` stays, and its leftover

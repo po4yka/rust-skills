@@ -216,6 +216,36 @@ def lint_case(case_dir: Path, entry: dict, bundle_of: dict[str, str], skill_name
     return errors
 
 
+def lint_plugin(root: Path, bundles: dict) -> list[str]:
+    """Check the plugin trigger suite against the installed bundles."""
+    by_skill = skill_bundles(bundles)
+    covered = set()
+    errors = []
+    for path in sorted(root.glob("*/case.yaml")):
+        name = path.parent.name
+        text = path.read_text(encoding="utf-8")
+        bundle = name.split("-", 1)[0]
+        if bundle not in bundles["bundles"] or bundle in covered:
+            errors.append(f"{path}: expected one case for each bundle")
+        covered.add(bundle)
+        if scalar(text, "schema_version") != "1.1" or scalar(text, "name") != name:
+            errors.append(f"{path}: expected schema 1.1 and name {name!r}")
+        prompt = folded_block(text, "prompt")
+        if not prompt or any(skill in prompt for skill in by_skill):
+            errors.append(f"{path}: the prompt must describe the task without a skill name")
+        owners = [skill for skill, owner in by_skill.items() if owner == bundle and skill_fired_matches(text, skill)]
+        if len(owners) != 1:
+            errors.append(f"{path}: expected a skill-fired grader for one skill in {bundle!r}")
+        rubric = path.parent / "graders" / "cites-verifier.md"
+        if rubric.is_file():
+            errors.extend(lint_grader_file(rubric))
+        else:
+            errors.append(f"{rubric}: missing verifier rubric")
+    for missing in sorted(bundles["bundles"].keys() - covered):
+        errors.append(f"plugin suite: no trigger case for bundle {missing!r}")
+    return errors
+
+
 def lint(cases: dict, bundles: dict, skill_names: set[str], root: Path = HERE) -> list[str]:
     errors: list[str] = []
     entries = cases.get("cases", {})
@@ -324,7 +354,8 @@ def main() -> int:
 
     cases = load_toml(CASES)
     skill_names = {p.parent.name for p in SKILLS.glob("*/SKILL.md")}
-    errors = lint(cases, load_toml(BUNDLES), skill_names)
+    bundles = load_toml(BUNDLES)
+    errors = lint_plugin(HERE.parent / "plugin", bundles) + lint(cases, bundles, skill_names)
     entries = cases.get("cases", {})
     if not errors and not args.lint:
         if shutil.which("cargo") is None:
@@ -340,6 +371,7 @@ def main() -> int:
         print(f"outcome suite: {len(errors)} problem(s)")
         return 1
     scope = "structure" if args.lint else "structure and fixtures"
+    print(f"  {len(bundles['bundles'])} plugin trigger cases: structure OK")
     print(f"  {len(entries)} outcome case(s): {scope} OK")
     return 0
 

@@ -5,4 +5,4 @@ edition = "2024"
 publish = false
 
 [target.'cfg(loom)'.dependencies]
-loom = "=0.7.3"
+loom = "0.7"

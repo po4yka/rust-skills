@@ -4,9 +4,11 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import tomllib
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+CHANNEL = tomllib.loads((ROOT.parent / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
 
 
 def require(condition, message):
@@ -38,7 +40,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="wasip3-smoke-") as directory:
         work = Path(directory)
         component = work / "guest.wasm"
-        checked(["rustc", "+1.100.0", "--edition=2024", "--target", "wasm32-wasip3",
+        checked(["rustc", f"+{CHANNEL}", "--edition=2024", "--target", "wasm32-wasip3",
                  ROOT / "wasip3_guest.rs", "-o", component])
         checked([wasm_tools, "validate", component])
         wit = checked([wasm_tools, "component", "wit", component])
@@ -60,7 +62,7 @@ def main():
         require("wasi:cli/environment@0.3.0" in disabled.stderr
                 and "matching implementation was not found in the linker" in disabled.stderr,
                 f"expected missing WASIp3 interface, got: {disabled.stderr}")
-        report = {"rust": "1.100.0", "wasmtime": runtime, "wasm_tools": tooling,
+        report = {"rust": CHANNEL, "wasmtime": runtime, "wasm_tools": tooling,
                   "async_clock_and_file": "pass", "no_directory_capability": "denied after clock wait",
                   "wasip3_disabled": "rejected", "allowed_stdout": allowed,
                   "denied_stderr": denied.stderr.strip()}

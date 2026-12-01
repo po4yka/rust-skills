@@ -97,6 +97,9 @@ impl JobRegistry {
         let mut entries = self.entries.lock().map_err(|_| "job registry poisoned")?;
         Self::reap_expired(&mut entries);
         let entry = entries.get_mut(job_id).ok_or("job id not reserved")?;
+        if entry.running {
+            return Err("job already running");
+        }
         entry.running = true;
         Ok(Arc::clone(&entry.flag))
     }
@@ -164,6 +167,15 @@ fn main() {
     let flag = registry.register("job-1").unwrap();
     assert!(flag.load(Ordering::Acquire));
 
+    // Only the first worker may acquire a reservation. It still receives cancellation.
+    registry.reserve("active").unwrap();
+    let first_worker = registry.register("active").unwrap();
+    assert!(matches!(registry.register("active"), Err("job already running")));
+    assert!(!first_worker.load(Ordering::Acquire));
+    registry.cancel("active");
+    assert!(first_worker.load(Ordering::Acquire));
+    registry.release("active");
+
     // Unknown ids never allocate; duplicates and oversized ids are rejected.
     registry.cancel("never-reserved");
     assert_eq!(registry.lock_recovered().len(), 1);
@@ -204,7 +216,8 @@ Points that matter:
   launches the engine call and that call never starts, the TTL reaps the
   reservation. This is not the callback registration release in
   [mobile-lifecycle.md](mobile-lifecycle.md), which the host does call.
-- `release` (the reservation release) runs on every worker exit path. Use a worker guard with `Drop` so a
+- Arm the worker release guard only after `register` succeeds. A rejected duplicate must not
+  release the first worker's reservation. Use `Drop` so a
   `?` early return cannot skip it.
 - Reap reservations that never reach `register` after a short startup TTL.
   Reap on every registry operation so abandoned reservations cannot exhaust
@@ -532,9 +545,9 @@ main dispatcher.
 When Rust-owned worker threads call the listener often, attach each worker to
 the JVM once, at thread start. Otherwise JNA attaches and detaches the native
 thread on every callback (UniFFI Kotlin Gradle guide). With `jni` 0.22,
-`JavaVM::attach_current_thread` requests a permanent attachment. It gets the VM
-from `JavaVM::singleton()`, which returns `Error::UninitializedJavaVM` until
-something seeds it. The generated bindings load the library with JNA
+obtain the VM with `JavaVM::singleton()?` and call `vm.attach_current_thread(closure)`
+on that instance for a permanent attachment. The lookup returns
+`Error::UninitializedJavaVM` until something seeds it. The generated bindings load the library with JNA
 `Native.register`, a `dlopen` that does not run `JNI_OnLoad`. UniFFI does not
 generate a `JNI_OnLoad`, so seed the singleton yourself:
 
@@ -627,8 +640,9 @@ synchronous FFI call; the Rust flag does.
   `Sendable` type, and its closure is `@Sendable`. Rust calls it on its own
   worker thread, so keep captured values such as `ExportRequest` `Sendable`.
 - In a module built with `-default-isolation MainActor`, mark `nonisolated`
-  the conversion helpers that the listener and the worker call (`toDomain`,
-  `toFfi`, a free error `map`), or the bridge does not compile. The
+  any conversion helpers that would otherwise inherit main-actor isolation, such as
+  a free `map` function. The static `EngineClient.map` below belongs to an actor
+  type and can be called from the worker. The
   `rust-swift-ffi` skill owns the isolation settings and diagnostics.
 - The listener must outlive the engine call. The worker closure captures it,
   which is enough. Do not let the listener hold a strong reference back to the

@@ -99,21 +99,23 @@ impl PacketBytes {
 
 ## A slice over a caller-owned buffer or a mapping
 
-State all three guarantees in the SAFETY comment, and state them again at the foreign call site:
+State the allocation, initialization, and access requirements at the foreign call site:
 
 ```rust
-// SAFETY: `ptr` points at the start of a caller-allocated RGBA8 buffer of
-// `width * height * 4` bytes. The caller guarantees:
-//   1. Non-null, and aligned for `u32`.
-//   2. Exclusively writable: no concurrent read or write from the caller.
-//   3. Valid for the entire duration of this call.
 let width = usize::try_from(width).map_err(|_| Error::DimensionsOverflow)?;
 let height = usize::try_from(height).map_err(|_| Error::DimensionsOverflow)?;
 let pixel_count = width
     .checked_mul(height)
     .filter(|count| *count <= isize::MAX as usize / std::mem::size_of::<u32>())
     .ok_or(Error::DimensionsOverflow)?;
-let pixels = unsafe { std::slice::from_raw_parts_mut(ptr.cast::<u32>(), pixel_count) };
+// SAFETY: the caller gives exclusive access to one live allocation of this size.
+// The pointer is non-null and aligned for u32. Output pixels may be uninitialized.
+let pixels = unsafe {
+    std::slice::from_raw_parts_mut(ptr.cast::<std::mem::MaybeUninit<u32>>(), pixel_count)
+};
+for pixel in pixels {
+    pixel.write(0);
+}
 ```
 
 The same rule covers a slice built over a memory-mapped region. The mapping must outlive the
@@ -121,7 +123,7 @@ slice, and the region must not be mutated while the slice is live:
 
 ```rust
 /// # Safety
-/// `base` must be the start of a valid mapping of at least `len` bytes, and
+/// `base` must be non-null and point into one mapping of at least `len` initialized bytes, and
 /// `len` must not exceed `isize::MAX`. The mapping must stay alive for `'map`,
 /// and must not be written while the returned slice is live.
 unsafe fn mmap_as_slice<'map>(base: *const u8, len: usize) -> &'map [u8] {
@@ -242,6 +244,8 @@ use std::os::raw::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 unsafe extern "C" {
+    /// Calls back only on the registering thread. A callback must return before
+    /// another call on the same context starts, including calls triggered from Rust.
     unsafe fn c_register(
         callback: Option<unsafe extern "C" fn(i32, *mut c_void)>,
         context: *mut c_void,
@@ -253,8 +257,8 @@ unsafe extern "C" fn trampoline<F: FnMut(i32)>(value: i32, context: *mut c_void)
         return;
     }
     // SAFETY: `context` is the pointer that `register` leaked from a `Box<F>`.
-    // The C library returns it unchanged and calls back on the registering
-    // thread only, so no other reference to it exists during this call.
+    // C returns it unchanged. Its single-thread and non-reentrancy guarantees
+    // exclude overlapping borrows, including a nested call on this thread.
     let callback = unsafe { &mut *(context as *mut F) };
     // A panic must not unwind into C. The helper catches a second panic from a
     // hostile payload destructor. See the rust-panic-safety skill.
@@ -280,6 +284,9 @@ pub unsafe fn unregister<F: FnMut(i32) + 'static>(context: *mut c_void) {
     drop(unsafe { Box::from_raw(context as *mut F) });
 }
 ```
+
+Check both callback guarantees in the C API. For same-thread reentrant callbacks,
+accept `F: Fn(i32)` and borrow `&F` if shared calls fit the callback contract.
 
 The monomorphized `trampoline::<F>` is what makes this work: each `F` gets its own symbol with
 the C ABI. Always provide the unregister path. Without it the box leaks, and the leak grows once
@@ -525,12 +532,13 @@ every unmangled export.
 
 ## Zero-copy buffer handoff
 
-A slice built over a foreign caller's buffer without a copy needs three caller guarantees for the
-whole call. State them in the SAFETY comment and again at the foreign call site:
+For a mutable slice over foreign memory, document these guarantees at both call sites:
 
-1. The pointer is non-null and aligned for the element type.
-2. Access is exclusive: the caller does not read or write concurrently.
-3. The buffer stays valid for the entire call.
+1. The pointer is non-null and aligned, even for an empty slice.
+2. The entire range fits in one live allocation and its byte length fits in `isize`.
+3. Rust has exclusive access for the slice lifetime.
+4. A slice of `T` contains initialized, valid elements. For unwritten output, build a slice
+   of `MaybeUninit<T>` and initialize each element before anyone reads it.
 
 For a slice over a memory mapping, the mapping must outlive the slice, and nothing may mutate
 the region while the slice is live. An output lifetime that appears in no argument is unbounded:

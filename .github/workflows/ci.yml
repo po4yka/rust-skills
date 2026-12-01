@@ -48,6 +48,12 @@ jobs:
       # of a commit that was green yesterday; client-compat.yml and
       # skills-cli-compat.yml run the newest CLIs on a schedule instead.
       # --fast skips cargo; the examples job runs the cargo gates.
+      - name: Set up the YAML parser for case tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/eval-python"
+          "$RUNNER_TEMP/eval-python/bin/pip" install 'PyYAML==6.0.3'
+          echo "$RUNNER_TEMP/eval-python/bin" >> "$GITHUB_PATH"
+
       - name: Check the catalog and the client installs
         run: bash checks/check.sh --fast
 
@@ -81,5 +87,13 @@ jobs:
       - name: Install the previous compiler for transition fixtures
         run: rustup toolchain install 1.99.1 --profile minimal
 
+      - name: Cache verified WASI release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/wasi-archives
+          key: wasi-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('checks/platform-workflows/fetch_tools.py') }}
+
       - name: Run checks
+        env:
+          WASI_ARCHIVE_CACHE: ${{ runner.temp }}/wasi-archives
         run: bash checks/check.sh --no-clients

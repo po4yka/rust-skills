@@ -260,9 +260,8 @@ from the fragment report.
 `imbl` 7.0.1 pulled `bitmaps` 3.2.1, which matches RUSTSEC-2025-0167
 (unsoundness) and RUSTSEC-2026-0247 (unmaintained). `imbl` 7.0.2 drops
 `bitmaps` and moves to `imbl-sized-chunks` 0.2, which also fixes
-RUSTSEC-2026-0292, so the harness requires `imbl = "7.0.2"`. On every harness
-dependency update, run `cargo tree --locked -i bitmaps` in `checks/`. It must
-print "did not match any packages". If `bitmaps` comes back, pin the last
+RUSTSEC-2026-0292, so the harness requires `imbl = "7.0.2"`. `test_analyze.py` checks that
+`checks/Cargo.lock` contains no `bitmaps` package on each CI run. If `bitmaps` comes back, pin the last
 `imbl` release without it, or replace the example and record the coverage
 change.
 

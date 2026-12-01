@@ -89,7 +89,7 @@ crate, and its doc-tests cannot compile.
   `# Safety` section or the `// SAFETY:` comment. Do not relax them for a binding crate.
 - A UniFFI crate uses the proc-macro path: `#[uniffi::export]`, `#[derive(uniffi::Record)]` and
   similar, and `uniffi::setup_scaffolding!()`. UniFFI generates the entry points, so write no
-  `#[no_mangle]` functions. Gate the bindgen CLI behind a feature, so a default workspace build
+  `#[unsafe(no_mangle)]` functions. Gate the bindgen CLI behind a feature, so a default workspace build
   never compiles it:
 
 ```toml
@@ -121,5 +121,10 @@ Kotlin derives this name from the crate, so a renamed artifact breaks the genera
 Setting `[lib] name` in the manifest changes the Cargo output name at the source, which beats a
 copy-and-rename step. It also changes the crate name that Rust dependents import.
 
-A privileged helper executable is not a `System.loadLibrary` target. Build it with a separate
-task and package it as an asset, not into `jniLibs`.
+Build a helper executable in a separate task. Identify which process installs and runs it.
+On Android 10 and later, an ordinary app targeting API 29 or higher cannot execute a file
+extracted from assets into its writable home directory. For an app-launched executable,
+package the ABI-specific executable in the APK and arrange extraction to the native library
+directory at install time. Check the installed path and run it on the target device.
+For a privileged service, use that service's installation mechanism. Packaging grants no
+privileges. See the [Android execution restrictions](https://developer.android.com/about/versions/10/behavior-changes-10#execute-permission).

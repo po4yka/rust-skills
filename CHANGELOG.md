@@ -7,6 +7,15 @@ toolchain and one set of crate versions. `docs/releasing.md` says when to tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- Correct the contracts for foreign output buffers, callback re-entry, buffer release,
+  and cancellation of duplicate jobs. Update the platform build and review examples.
+- Route workspace dependency cycles and public error design to their owning skills.
+  Repair reference links and add a language case to the plugin evaluation.
+- Detect incomplete evaluation results, failed dependency lookups, and invalid
+  routing rows. Report the failing unit test in CI.
+
 ## [0.5.0] - 2026-11-13
 
 Update the catalog to Rust 1.100.0 and keep edition 2024. The catalog now contains

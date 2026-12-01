@@ -220,10 +220,10 @@ outside this table as a tool failure, not as a test result.
 - Results go to `<output>/mutants.out/`. Exit code 2 means some mutants survived. Exit code 4
   means the tests fail before any mutation, so fix the suite first.
 
-Triage `mutants.out/missed.txt`. It is the gate, not a score: cargo-mutants defines no
+With `--output target/`, triage `target/mutants.out/missed.txt`. It is the gate, not a score: cargo-mutants defines no
 threshold.
 
-1. For each missed mutant, read the function and the change. `mutants.out/diff/` holds each
+1. For each missed mutant, read the function and the change. `target/mutants.out/diff/` holds each
    change as a diff.
 2. If a test must catch the change, write a test that asserts the exact value or side effect.
 3. If the code cannot be tested in a useful way (`Display` or `Debug` output, logging, FFI

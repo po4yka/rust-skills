@@ -6,8 +6,7 @@ payload can run under `cargo test`.
 
 The `cargo audit` terminal report does not show the category. For a malicious release
 cargo-audit 0.22.2 prints `Solution: No fixed upgrade is available!`, even when the advisory
-lists newer `unaffected` versions. The unreleased rustsec `main` prints
-`Upgrade to <range> (unaffected)` in that case. Do not match on the `Solution` line. Read the
+lists newer `unaffected` versions. Use the advisory data to select a version. The terminal message can change between releases. Read the
 category and the `unaffected` ranges with the `--json` filter in `references/incidents.md`.
 
 1. Take the malicious code out of the graph in one change.

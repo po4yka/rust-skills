@@ -267,7 +267,7 @@ wrong skill, and put the phrase in the right description in the same change.
 | macro hygiene | rust-macros |
 | fragment specifier | rust-macros |
 | cannot find macro in this scope | rust-macros |
-| cyclic package dependency | rust-macros |
+| cyclic package dependency | rust-crate-architecture |
 | cargo expand | rust-macros |
 | trailing semicolon in macro used in expression position | rust-macros |
 | syn 3 | rust-macros |
@@ -342,22 +342,6 @@ wrong skill, and put the phrase in the right description in the same change.
 | system and world | rust-event-loop-state |
 | E0499 in a dispatch loop | rust-event-loop-state |
 | coroutine resume | rust-event-loop-state |
-
-## Phrases that must not reach another skill
-
-Two skills can both look right for one phrase. Where the choice has been made, record it here.
-`scripts/validate-skills.py` then checks both halves: the phrase is in the description that must
-answer, and it is absent from the description that must not. That keeps the decision alive
-through a later edit to either skill.
-
-A phrase that appears in two descriptions is not automatically a conflict. A description may
-name a term to hand it away, as `rust-crate-architecture` does with "A cyclic package dependency
-that involves a proc-macro crate belongs to rust-macros." Add a row here only when one skill was
-claiming a phrase the other owns.
-
-| Phrase a user types | Must answer | Must not answer |
-| --- | --- | --- |
-| cannot be sent between threads safely | rust-send-sync | rust-compiler-errors |
 | unresolved import | rust-compiler-errors |
 | couldn't convert the error | rust-error-handling |
 | anyhow::Context | rust-error-handling |
@@ -371,4 +355,19 @@ claiming a phrase the other owns.
 | cross-compiling Rust | rust-cross-compilation |
 | x86_64-unknown-linux-musl | rust-cross-compilation |
 | cargo-zigbuild | rust-cross-compilation |
+
+## Phrases that must not reach another skill
+
+Two skills can both look right for one phrase. Where the choice has been made, record it here.
+`scripts/validate-skills.py` then checks both halves: the phrase is in the description that must
+answer, and it is absent from the description that must not. That keeps the decision alive
+through a later edit to either skill.
+
+A phrase that appears in two descriptions is not automatically a conflict. A description may
+name a term to hand it away, as `rust-cxx` does with linker search order. Add a row here only when one skill was
+claiming a phrase the other owns.
+
+| Phrase a user types | Must answer | Must not answer |
+| --- | --- | --- |
+| cannot be sent between threads safely | rust-send-sync | rust-compiler-errors |
 | panic policy | rust-panic-safety | rust-discipline |

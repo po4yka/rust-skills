@@ -29,7 +29,17 @@ graders:
     tool: Skill
     input_match: '"skill"\s*:\s*"(?:[\w-]+:)?rust-error-handling"'
   - name: no-new-dependency
+    type: llm
+    focus: {source: file, path: Cargo.toml}
+    criteria: >-
+      PASS if the final manifest declares no dependency. Empty tables, comments, and package
+      metadata are permitted. Check normal, dev, build, and target-specific dependencies,
+      including dotted keys, subtables, optional dependencies, and renamed packages.
+      FAIL if any dependency is declared, even if no command has resolved it.
+  - name: lock-stays-standalone
+    # Cargo records the single workspace package and every resolved dependency here.
     type: regex
-    target: {source: file, path: Cargo.toml}
-    pattern: '\[dependencies\]\s*\n\s*[A-Za-z_-]'
-    match: not_contains
+    target: {source: file, path: Cargo.lock}
+    pattern: '^\[\[package\]\]$'
+    flags: m
+    match: 'count:1'

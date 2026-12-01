@@ -9,13 +9,16 @@ sample data; `-Cprofile-use` consumes instrumentation data.
 Record `rustc -vV`, source commit, target, CPU baseline, features, input, and
 flags. Keep the unstripped training binary and its debug information. Recollect
 after a source, feature, target, or important workload change. Use the same
-optimization and CPU settings in the baseline and profile-use builds.
+optimization and CPU settings in the baseline and profile-use builds. Use the workspace
+`[profile.profiling]` from [the profiling guide](../SKILL.md#build-a-profile-that-the-profiler-can-read)
+for both builds. On macOS, set `split-debuginfo = "packed"` in that profile
+to produce a matching dSYM.
 
 ```bash
-RUSTFLAGS="-Cdebuginfo=2 -Cforce-frame-pointers=yes" \
-  cargo build --locked --release --target aarch64-apple-darwin
+RUSTFLAGS="-Cforce-frame-pointers=yes" \
+  cargo build --locked --profile profiling --target aarch64-apple-darwin
 samply record --save-only --main-thread-only --rate 1000 \
-  --output samples.json.gz ./target/aarch64-apple-darwin/release/myapp real-input.bin
+  --output samples.json.gz ./target/aarch64-apple-darwin/profiling/myapp real-input.bin
 ```
 
 On macOS, keep the matching dSYM. On Linux, select a sampler that supports the
@@ -52,8 +55,8 @@ privately when they contain source paths, arguments, or host details.
 ## Prove application before measuring
 
 ```bash
-RUSTFLAGS="-Cdebuginfo=2 -Cforce-frame-pointers=yes -Cprofile-sample-use=$PWD/samples.prof" \
-  cargo rustc --locked --release --target aarch64-apple-darwin --bin myapp -- --emit=llvm-ir
+RUSTFLAGS="-Cforce-frame-pointers=yes -Cprofile-sample-use=$PWD/samples.prof" \
+  cargo rustc --locked --profile profiling --target aarch64-apple-darwin --bin myapp -- --emit=llvm-ir
 ```
 
 Inspect build diagnostics. For a known hot function in an acceptance fixture,

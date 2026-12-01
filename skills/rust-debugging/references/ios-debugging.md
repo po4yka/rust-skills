@@ -20,7 +20,7 @@ binary. Check that `dwarfdump --uuid` of the `.dSYM` matches the binary image UU
 report.
 
 The `.dSYM` has Rust file and line only when the staticlib was built with the release debug
-setting from the *Debug info* part of SKILL.md. Check it:
+setting in [Debug info](debug-info.md). Check it:
 `dwarfdump --debug-info MyApp.app.dSYM | grep -m1 '/@/my_ffi\.'` must print a compile unit of your
 crate. Do not grep `DW_LANG_Rust`: the std units always match.
 

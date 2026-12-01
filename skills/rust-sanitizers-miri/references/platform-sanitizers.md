@@ -34,13 +34,14 @@ Use HWASan to validate a cdylib or staticlib that you cross-compile to Android.
 
 ```bash
 # HWASan: arm64 only. See the device requirements below.
-RUSTFLAGS="-Zsanitizer=hwaddress -Cforce-frame-pointers=yes" \
-    cargo +nightly build --locked -Zbuild-std \
-    --target aarch64-linux-android
+cargo +nightly build --locked -Zbuild-std --target aarch64-linux-android \
+    --config 'target.aarch64-linux-android.rustflags=["-Zsanitizer=hwaddress", "-Cforce-frame-pointers=yes"]'
 ```
 
-Put the flags in `.cargo/config.toml` under the target section if you do not
-want to repeat them on every command.
+The command appends to the target's `rustflags` array. Unset `RUSTFLAGS` and
+`CARGO_ENCODED_RUSTFLAGS` first. If the project uses only `build.rustflags`,
+carry those flags into the target array as well. Check the `-vv` rustc invocation
+for the sanitizer and the project's required link flags.
 
 HWASan is the supported Android sanitizer for memory errors. The NDK marks
 Android ASan unsupported as of 2023. HWASan needs a 64-bit Arm device. On
@@ -106,12 +107,11 @@ above, and code built with MTE instrumentation. For the Rust library, that is a
 nightly memtag build:
 
 ```bash
-RUSTFLAGS="-Zsanitizer=memtag -Ctarget-feature=+mte -Cforce-frame-pointers=yes" \
-    cargo +nightly build --locked -Zbuild-std \
-    --target aarch64-linux-android
+cargo +nightly build --locked -Zbuild-std --target aarch64-linux-android \
+    --config 'target.aarch64-linux-android.rustflags=["-Zsanitizer=memtag", "-Ctarget-feature=+mte", "-Cforce-frame-pointers=yes"]'
 ```
 
-This Rust recipe is not verified on a device. The NDK recipe also links with
+Apply the same flag-precedence checks as for HWASan. This Rust recipe is not verified on a device. The NDK recipe also links with
 `-fsanitize=memtag -fsanitize-memtag-mode=sync -march=armv8-a+memtag`. rustc
 passes none of these link flags (checked on nightly 2026-05-15), so the linked
 library can lack the marker that enables stack tagging. For a `cdylib`, you can

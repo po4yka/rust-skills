@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import shutil
 import tarfile
+import tempfile
 import urllib.request
 
 PINS = {
@@ -25,9 +26,29 @@ PINS = {
 }
 
 
+def release_asset(url: str, checksum: str, cache: Path | None) -> bytes:
+    if cache:
+        cache.mkdir(parents=True, exist_ok=True)
+        local = cache / checksum
+        if local.is_file():
+            data = local.read_bytes()
+            if hashlib.sha256(data).hexdigest() == checksum:
+                return data
+    with urllib.request.urlopen(url, timeout=60) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise RuntimeError(f"SHA-256 mismatch: {url}")
+    if cache:
+        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as pending:
+            pending.write(data)
+        Path(pending.name).replace(local)
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, help="reuse release archives after checking their SHA-256")
     args = parser.parse_args()
     key = (platform.system(), platform.machine())
     if key not in PINS:
@@ -35,10 +56,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     for name, version, asset, checksum in PINS[key]:
         url = f"https://github.com/bytecodealliance/{name}/releases/download/{version}/{asset}"
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != checksum:
-            raise RuntimeError(f"SHA-256 mismatch: {asset}")
+        data = release_asset(url, checksum, args.cache)
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             members = [m for m in archive.getmembers() if m.isfile() and Path(m.name).name == name]
             if len(members) != 1:

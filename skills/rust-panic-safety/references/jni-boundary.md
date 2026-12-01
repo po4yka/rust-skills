@@ -13,7 +13,7 @@ Contents:
 - Method entry point on `jni` 0.21
 - Rules that hold for every JNI export
 
-Every `Err(payload)` branch calls the `discard_panic_payload` helper from `SKILL.md`. Only
+Every `Err(payload)` branch calls the `discard_panic_payload` helper in [Boundary guard patterns](boundary-patterns.md). Only
 `JNI_OnLoad` can leak the payload instead.
 
 ## Loader: `JNI_OnLoad`

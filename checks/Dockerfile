@@ -3,7 +3,7 @@ FROM node:26-trixie-slim AS node
 FROM rust:1.100.0-slim-trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential ca-certificates git python3 \
+    build-essential ca-certificates git python3 python3-yaml \
     gcc-x86-64-linux-gnu g++-x86-64-linux-gnu \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

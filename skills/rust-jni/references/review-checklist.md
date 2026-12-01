@@ -8,8 +8,8 @@ reference it links; the reason for each rule is there.
 - [ ] Methods bind through `native_method!` and `RegisterNatives`, or
       `#[jni_mangle]`. New 0.22 code has no hand-typed `Java_*` name. A 0.21
       hand-typed name matches the `llvm-nm -D` output.
-- [ ] Every export body is one guard. `JNI_OnLoad` takes `*mut jni::sys::JavaVM`,
-      is not `pub`, and returns `JNI_ERR` on any failure.
+- [ ] Every export body is one guard. Declare `JNI_OnLoad` as `pub unsafe extern "system" fn`.
+      Document its `*mut jni::sys::JavaVM` input in `# Safety` and return `JNI_ERR` on failure.
 - [ ] No discarded `Err` from `call_method`, `throw*`, or
       `attach_current_thread*` followed by another JNI call. Throw, then return,
       is correct.

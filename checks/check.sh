@@ -80,6 +80,7 @@ fi
 
 echo "==> routing evaluation set: schema, coverage, and blindness (no key, no network)"
 python3 "$ROOT/evals/routing/run.py" --lint
+python3 "$ROOT/evals/outcome/check.py" --lint
 
 cd "$ROOT/checks"
 
@@ -87,20 +88,20 @@ cd "$ROOT/checks"
 # entry in its excuse list turns a broken example into a passing one, so the
 # excuse list has its own tests and they run before anything depends on them.
 echo "==> unit tests: catalog rules, drift report, eval lints, check locking, plugin install, agent hook, and the classifier"
-python3 "$ROOT/scripts/test_validate_skills.py" 2>&1 | tail -3
-python3 "$ROOT/scripts/test_drift_report.py" 2>&1 | tail -3
-python3 "$ROOT/evals/routing/test_run.py" 2>&1 | tail -3
-python3 "$ROOT/evals/outcome/test_check.py" 2>&1 | tail -3
-python3 "$ROOT/evals/outcome/test_cross_agent.py" 2>&1 | tail -3
-python3 test_with_lock.py 2>&1 | tail -3
-python3 test_lint_gate.py 2>&1 | tail -3
-python3 test_release_regressions.py 2>&1 | tail -3
-python3 "$ROOT/checks/platform-workflows/test_sample_pgo.py" 2>&1 | tail -3
-python3 test_plugin_install.py 2>&1 | tail -3
-python3 test_gen.py 2>&1 | tail -3
-python3 test_analyze.py 2>&1 | tail -3
-python3 test_eval_summary.py 2>&1 | tail -3
-python3 "$ROOT/scripts/test_agent_hook.py" 2>&1 | tail -3
+python3 "$ROOT/scripts/test_validate_skills.py"
+python3 "$ROOT/scripts/test_drift_report.py"
+python3 "$ROOT/evals/routing/test_run.py"
+python3 "$ROOT/evals/outcome/test_check.py"
+python3 "$ROOT/evals/outcome/test_cross_agent.py"
+python3 test_with_lock.py
+python3 test_lint_gate.py
+python3 test_release_regressions.py
+python3 "$ROOT/checks/platform-workflows/test_sample_pgo.py"
+python3 test_plugin_install.py
+python3 test_gen.py
+python3 test_analyze.py
+python3 test_eval_summary.py
+python3 "$ROOT/scripts/test_agent_hook.py"
 
 RUN_DIR="$(mktemp -d)"
 trap 'rm -rf "$RUN_DIR"' EXIT
@@ -175,7 +176,8 @@ echo "==> release regressions: compiler transitions, Cargo policies, and cfg(loo
 python3 "$ROOT/checks/release_regressions.py"
 
 echo "==> platform workflows: WASIp3 capabilities and recorded sample PGO"
-python3 "$ROOT/checks/platform-workflows/fetch_tools.py" --output "$RUN_DIR/platform-tools"
+python3 "$ROOT/checks/platform-workflows/fetch_tools.py" --output "$RUN_DIR/platform-tools" \
+    --cache "${WASI_ARCHIVE_CACHE:-$RUN_DIR/wasi-archives}"
 python3 "$ROOT/checks/platform-workflows/wasip3_smoke.py" \
     --tools "$RUN_DIR/platform-tools" --output "$RUN_DIR/wasip3"
 python3 "$ROOT/checks/platform-workflows/sample_pgo.py" --replay --output "$RUN_DIR/sample-pgo"

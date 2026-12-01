@@ -49,6 +49,7 @@ A signature is `file :: section :: block hash :: sorted error codes`. It carries
 no line number, so it survives edits above the block, and the hash keeps two
 blocks in one section apart. CI gates on signatures absent from the baseline.
 """
+import argparse
 import collections
 import json
 import pathlib
@@ -67,7 +68,6 @@ def harness_dependencies() -> dict[str, object]:
 
 HARNESS_DEPENDENCIES = harness_dependencies()
 HARNESS_CRATES = {name.replace("-", "_") for name in HARNESS_DEPENDENCIES}
-REQUIRED_EXTERNAL_CRATES = {"criterion", "libfuzzer_sys", "nix", "rayon"}
 
 # Errors that mean "this name is defined in the prose, not in the block".
 RESOLUTION_CODES = {
@@ -105,7 +105,7 @@ def is_dependency_failure(diagnostic: dict) -> bool:
     )
     for pattern in patterns:
         match = re.search(pattern, message)
-        if match and match.group(1).split("::", 1)[0] in REQUIRED_EXTERNAL_CRATES:
+        if match and match.group(1).split("::", 1)[0] in HARNESS_CRATES:
             return True
     return False
 
@@ -276,7 +276,7 @@ def require_cargo_ran(path: str, finished: bool, seen: set[str]) -> None:
         tail = stderr_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()
         if tail:
             print(f"\ncargo wrote to {stderr_path.name}:\n")
-            for line in tail[:20]:
+            for line in tail[-20:]:
                 print(f"  {line}")
     print(
         "\nThis is a broken harness, not a clean catalog. Common causes: a"
@@ -348,13 +348,21 @@ def main() -> int:
         return 1
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    args = sys.argv[1:]
-    path = next((a for a in args if not a.startswith("--")), "check.json")
+    parser = argparse.ArgumentParser(description="Classify compiler diagnostics from the example harness.")
+    parser.add_argument("path", nargs="?", default="check.json")
+    parser.add_argument("--test-pass", metavar="FILE")
+    parser.add_argument("--emit-fragments", action="store_true")
+    parser.add_argument("--emit-baseline", action="store_true")
+    parser.add_argument("--check-fragments", metavar="FILE")
+    parser.add_argument("--check-ignored", metavar="FILE")
+    parser.add_argument("--check-baseline", metavar="FILE")
+    args = parser.parse_args()
+    path = args.path
     errors, seen, finished = parse(path)
     require_cargo_ran(path, finished, seen)
     passes = [(path, seen)]
-    if "--test-pass" in args:
-        test_path = args[args.index("--test-pass") + 1]
+    if args.test_pass:
+        test_path = args.test_pass
         test_errors, test_seen, test_finished = parse(test_path)
         require_cargo_ran(test_path, test_finished, test_seen)
         passes.append((test_path, test_seen))
@@ -416,14 +424,14 @@ def main() -> int:
     fragments = fragment_examples(compile_errors)
     fragment_signatures = sorted({fragment_signature(e) for e in fragments})
 
-    if "--emit-fragments" in args:
+    if args.emit_fragments:
         print("# Fragments accepted as known: blocks whose every error is an unresolved name.")
         print("# Regenerate with:")
         print("#   python3 checks/analyze.py check.json --emit-fragments > checks/fragments.txt")
         print("\n".join(fragment_signatures))
         return 0
 
-    if "--emit-baseline" in args:
+    if args.emit_baseline:
         print("# Compile suspects accepted as known. Regenerate with:")
         print("#   python3 checks/analyze.py check.json --emit-baseline > checks/baseline.txt")
         print("# CI fails on any signature that is not listed here.")
@@ -434,8 +442,8 @@ def main() -> int:
     checked = modes["compile"]
     clean = checked - len(compile_errors)
 
-    if "--check-fragments" in args:
-        known_fragments = load_signatures(args[args.index("--check-fragments") + 1])
+    if args.check_fragments:
+        known_fragments = load_signatures(args.check_fragments)
         new_fragments = [s for s in fragment_signatures if s not in known_fragments]
         if new_fragments:
             print(f"FAIL: {len(new_fragments)} new fragment(s) not in fragments.txt:\n")
@@ -457,8 +465,8 @@ def main() -> int:
             print(f"note: {len(stale_fragments)} fragments.txt entr(ies) no longer occur; remove them:")
             print("\n".join(f"  - {s}" for s in stale_fragments))
 
-    if "--check-ignored" in args:
-        accepted = load_signatures(args[args.index("--check-ignored") + 1])
+    if args.check_ignored:
+        accepted = load_signatures(args.check_ignored)
         ignored = {fragment_signature(n) for n, info in manifest.items() if info.get("mode") == "ignore"}
         unlisted = sorted(ignored - accepted)
         if unlisted:
@@ -475,8 +483,8 @@ def main() -> int:
             print(f"note: {len(stale)} ignored.txt entr(ies) no longer occur; remove them:")
             print("\n".join(f"  - {s}" for s in stale))
 
-    if "--check-baseline" in args:
-        baseline_path = args[args.index("--check-baseline") + 1]
+    if args.check_baseline:
+        baseline_path = args.check_baseline
         known = load_signatures(baseline_path)
         new = [s for s in signatures if s not in known]
         stale = sorted(known - set(signatures))

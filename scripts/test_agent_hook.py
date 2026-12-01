@@ -110,6 +110,12 @@ class TestMain(unittest.TestCase):
         self.assertIn("description is too long", stderr)
         self.assertIn("skills/rust-tdd/SKILL.md", stderr)
 
+    def test_python_without_tomllib_skips_the_validator(self):
+        with mock.patch.object(agent_hook.importlib.util, "find_spec", return_value=None), \
+             mock.patch.object(agent_hook.subprocess, "run") as run:
+            self.assertEqual(self.run_hook(self.edit("README.md")), (0, ""))
+            run.assert_not_called()
+
     def test_a_long_report_is_cut(self):
         stdout = "FAIL: 50 problem(s)\n" + "".join(f"  p{i}\n" for i in range(50))
         code, stderr = self.run_hook(self.edit("README.md"), stdout)

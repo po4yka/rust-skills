@@ -72,7 +72,7 @@ pub struct RedactingVisitor {
 
 pub enum FieldValue {
     Enum(&'static str),
-    Count(u64),
+    Count(u128),
     Flag(bool),
 }
 
@@ -82,6 +82,10 @@ fn is_declared(name: &str) -> bool {
 
 impl Visit for RedactingVisitor {
     fn record_u64(&mut self, field: &Field, value: u64) {
+        self.record_u128(field, u128::from(value));
+    }
+
+    fn record_u128(&mut self, field: &Field, value: u128) {
         if COUNT_FIELDS.contains(&field.name()) {
             self.fields.push((field.name(), FieldValue::Count(value)));
         } else {
@@ -91,8 +95,12 @@ impl Visit for RedactingVisitor {
 
     // i8, i16, i32, i64, and isize arrive here, not in record_u64.
     fn record_i64(&mut self, field: &Field, value: i64) {
-        match u64::try_from(value) {
-            Ok(v) => self.record_u64(field, v),
+        self.record_i128(field, i128::from(value));
+    }
+
+    fn record_i128(&mut self, field: &Field, value: i128) {
+        match u128::try_from(value) {
+            Ok(v) => self.record_u128(field, v),
             Err(_) => self.record_debug(field, &value),
         }
     }
@@ -128,7 +136,7 @@ The important part is the shape, not the types.
 - Implement `record_i64`. tracing-core 0.1.36 sends `i8` to `i64` and `isize` to `record_i64`,
   `u8` to `u64` and `usize` to `record_u64`, and every unimplemented `record_*` method to
   `record_debug`. Without `record_i64`, a count passed as `i32` reaches `record_debug` and
-  vanishes.
+  vanishes. Handle `record_i128` and `record_u128` directly for 128-bit fields.
 - `record_debug` never keeps a value. `tracing` routes the event message through the
   `message` field, so `record_debug` drops the message for free. It also drops every value
   recorded with `%`, `?`, `#[instrument(err)]`, or `ret`, because each one arrives through

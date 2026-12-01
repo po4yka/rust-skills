@@ -641,12 +641,16 @@ def preflight(args: argparse.Namespace) -> int:
           "logged in through a claude.ai subscription", problems)
     check(info.get("apiProvider") == "firstParty", "first-party provider", problems)
     settings_path = args.claude_home / "settings.json"
+    settings: dict = {}
     keys: set[str] = set()
     if settings_path.is_file():
         try:
-            data = json.loads(settings_path.read_text())
-            keys = set(data) | {f"env.{k}" for k in (data.get("env") or {})}
-        except (json.JSONDecodeError, AttributeError):
+            settings = json.loads(settings_path.read_text())
+            if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
+                raise ValueError("settings and env must be objects")
+            keys = set(settings) | {f"env.{k}" for k in settings.get("env", {})}
+        except (OSError, ValueError):
+            settings = {}
             keys = {"<unreadable>"}
     risky = {k for k in keys if re.search(r"apiKeyHelper|hooks|enabledPlugins|extraKnownMarketplaces|"
                                            r"ANTHROPIC_|BEDROCK|VERTEX|FOUNDRY|unreadable", k)}
@@ -654,8 +658,7 @@ def preflight(args: argparse.Namespace) -> int:
     # The account syncs its plugins and skills into the login home on its own schedule, so one
     # arm can get them and the other not. Turn both syncs off in the login home's settings.json:
     #   {"syncClaudeAiPlugins": false, "syncClaudeAiSkills": false}
-    sync = json.loads(settings_path.read_text()) if settings_path.is_file() else {}
-    check(sync.get("syncClaudeAiPlugins") is False and sync.get("syncClaudeAiSkills") is False,
+    check(settings.get("syncClaudeAiPlugins") is False and settings.get("syncClaudeAiSkills") is False,
           "account plugin and skill sync are off in its settings.json", problems)
     # skills/synced holds the account's own skills; they reach both Claude arms alike (the probe
     # checks that), the way Codex's built-in .system set does.
@@ -1022,10 +1025,15 @@ def grade_one(case: dict, run_dir: Path, args: argparse.Namespace, names: list[s
             "diff": clip(redact(final_diff(run_dir), run_dir, names), DIFF_LIMIT),
         }
         criteria = "\n\n".join(f"[{g['name']}]\n{g['criteria']}" for g in judged)
+        groups = {}
+        for grader in judged:
+            focus = grader.get("focus", "last_message")
+            key = json.dumps(focus, sort_keys=True)
+            groups.setdefault(key, []).append(grader["name"])
         evidence = "\n\n".join(
-            f"=== evidence for [{g['name']}] ===\n"
-            f"{evidence_for(g.get('focus', 'last_message'), view, workspace, run_dir, names)}"
-            for g in judged
+            f"=== evidence for {', '.join(graders)} ===\n"
+            f"{evidence_for(json.loads(key), view, workspace, run_dir, names)}"
+            for key, graders in groups.items()
         )
         prompt = JUDGE_PROMPT.format(task=case["execution"]["prompt"].strip(), criteria=criteria, evidence=evidence)
         answer = ask_judge(prompt, args) or []
@@ -1088,9 +1096,16 @@ def merge_regrade(stored: dict, fresh: dict, case: dict) -> dict:
 def grade(args: argparse.Namespace) -> int:
     names = catalog_names()
     problems = 0
-    regrade = set(filter(None, args.regrade.split(",")))
-    for case_name in case_names(args.case):
-        case = load_case(case_name)
+    regrade = {s.strip() for s in args.regrade.split(",") if s.strip()}
+    cases = {name: load_case(name) for name in case_names(args.case)}
+    if not cases:
+        say(f"grade: no case matches {args.case!r}")
+        return 2
+    known = {g["name"] for case in cases.values() for g in scored_graders(case)}
+    if unknown := regrade - known:
+        say(f"grade: unknown scored grader(s) for the selected cases: {', '.join(sorted(unknown))}")
+        return 2
+    for case_name, case in cases.items():
         revisions = {g["name"]: grader_revision(g) for g in scored_graders(case)}
         subset = regrade & revisions.keys()
         for meta_path in sorted((args.out / "runs" / case_name).glob("*/*/meta.json")):

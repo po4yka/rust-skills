@@ -187,6 +187,6 @@ to an exit status, print a chain without anyhow, or log an error.
 | Every `?` converts | `cargo check --all-targets --locked` | That the conversion kept the source |
 | The source chain is complete | A test that walks `source()` and asserts each layer's message, or `format!("{err:#}")` for anyhow | Other error paths than the one the test triggers |
 | No message repeats its source | The same chain test: each cause appears once | |
-| The error is `Send + Sync + 'static` | The `const` assertion above compiles | Nothing about errors inside a `Box<dyn Error>` field |
+| The error is `Send + Sync + 'static` | The `const` assertion above compiles. A plain `Box<dyn Error>` field fails this check | That `source()` reports every cause |
 | A public error change keeps SemVer | `cargo semver-checks check-release`, if it is installed | A dependency type in a public field or `From` impl; review it by hand |
 | The `Err` type stays small | `cargo clippy --all-targets --locked -- -D warnings` (`result_large_err`) | Size on the success path |

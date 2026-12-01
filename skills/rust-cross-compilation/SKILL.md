@@ -176,7 +176,7 @@ Check the file that ships, not a build from another job.
 | glibc floor | `readelf -W --version-info <binary> \| grep -o 'Name: GLIBC_[0-9.]*' \| sort -uV \| tail -1` | Kernel or CPU feature floor |
 | It starts and passes tests | The runner, or the oldest supported host | Behavior on real hardware, under qemu |
 
-Run the glibc-floor check before `strip`; it reads the dynamic symbol versions.
+Run the glibc-floor check on the shipped dynamic ELF. An empty version list fails this check.
 
 ## Completion evidence
 

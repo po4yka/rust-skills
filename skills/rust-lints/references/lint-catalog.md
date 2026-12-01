@@ -198,8 +198,6 @@ does not cross `.await` is the right choice in async code.
 `rust-async-internals` skill owns the lock choice: a guard held across `.await` needs
 `tokio::sync::Mutex`.
 
->>>
-
 `disallowed-types` enforces one hasher across the project.
 
 ```toml

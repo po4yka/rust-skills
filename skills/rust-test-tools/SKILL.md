@@ -167,7 +167,7 @@ Without cargo-nextest, drop `--test-tool nextest`; cargo-mutants then runs `carg
 
 A diff that only adds tests gives no mutants; run `--file <source-file>` instead. Exit code 2
 means mutants survived; exit code 4 means the suite fails before any mutation. Triage
-`mutants.out/missed.txt`: it is the gate, not a score. For each missed mutant, write a test that
+`target/mutants.out/missed.txt`: it is the gate, not a score. For each missed mutant, write a test that
 asserts the exact value or side effect, or exclude untestable code (`Display`, logging, FFI glue)
 with `exclude_re` or `#[mutants::skip]` and a recorded reason. Never write a meaningless test to
 raise the count.

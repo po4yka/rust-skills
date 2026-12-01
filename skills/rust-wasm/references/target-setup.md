@@ -33,7 +33,7 @@ code needs `std`, rebuild it for the MVP feature set on nightly:
 
 ```bash
 rustup component add rust-src --toolchain nightly
-RUSTFLAGS=-Ctarget-cpu=mvp cargo +nightly build -Zbuild-std=panic_abort,std --target wasm32-unknown-unknown
+RUSTFLAGS=-Ctarget-cpu=mvp cargo +nightly build --locked -Zbuild-std=panic_abort,std --target wasm32-unknown-unknown
 ```
 
 Validate the result with `wasm-tools validate --features=wasm1`.

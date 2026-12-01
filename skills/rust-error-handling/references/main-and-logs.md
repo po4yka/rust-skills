@@ -1,5 +1,9 @@
 # Print the chain, return a status from main, and log an error
 
+- [Print the chain](#print-the-chain)
+- [Return a status from main](#return-a-status-from-main)
+- [Log an error](#log-an-error)
+
 Facts are for anyhow 1.0.104 on Rust 1.99.1.
 
 ## Print the chain
