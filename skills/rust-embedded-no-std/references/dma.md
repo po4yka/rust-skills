@@ -14,19 +14,20 @@ comment above every `unsafe` block that names the invariant the transfer needs.
 
 ## Ordering
 
-Order buffer access against the transfer
-([embedonomicon](https://docs.rust-embedded.org/embedonomicon/dma.html)):
+Use the DMA and MMIO barriers that the chip or HAL specifies. Before a start
+register write, publish the buffer and descriptor writes. After the completion
+register read, order the first CPU buffer read after the device input. Check
+the chip's DMA contract for cache clean and invalidate operations at each
+ownership change. A barrier alone does not make dirty cache lines visible.
 
-- Put `fence(Ordering::Release)` after the last buffer write and before the
-  register write that starts DMA.
-- Put `fence(Ordering::Acquire)` after the completion check and before the first
-  buffer read.
-
-On a single-core Cortex-M0 to M4F with no data cache, which does not reorder
-memory transactions, `compiler_fence` with the same orderings is enough. On
-every other target, use `fence`, which emits a hardware barrier. This includes a
-Cortex-M7, a core with a data cache, a multi-core chip such as the RP2040, and
-RISC-V. Apply the chip's cache maintenance together with the fence.
+On RISC-V with registers mapped as device I/O, RAM writes followed by a start
+register write need `fence w,o` or a barrier that includes those sets. A status
+register read followed by RAM reads needs `fence i,r` or a stronger barrier.
+Rust atomic release and acquire fences can order only R/W in the emitted
+instructions. Use a HAL barrier that also prevents compiler reordering. Check
+the emitted assembly for the target and test buffer transfers on the board.
+See the [RISC-V ISA memory ordering rules](https://docs.riscv.org/reference/isa/v20240411/_attachments/riscv-unprivileged.pdf#page=615)
+and the [Embedonomicon DMA guide](https://docs.rust-embedded.org/embedonomicon/dma.html).
 
 ## Cancellation
 
