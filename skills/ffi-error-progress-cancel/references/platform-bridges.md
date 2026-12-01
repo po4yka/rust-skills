@@ -450,36 +450,44 @@ platform cancellation error, so map `EngineError::Cancelled` yourself.
 ### Bridge
 
 ```kotlin
+// Keep this function in the module that owns the generated bindings.
+private inline fun <T> engineCall(call: () -> T): T = try {
+    call()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: EngineException) {
+    throw e.toDomain()
+} catch (e: LinkageError) {
+    throw DomainError.EngineBug("incompatible_bindings")
+} catch (e: Exception) {
+    throw DomainError.EngineBug("internal")
+}
+
 fun export(request: ExportRequest): Flow<ExportProgress> = callbackFlow {
-    val cancellation = try {
-        engine.reserveJob(request.jobId)             // bounded; before cancel is visible
-    } catch (e: EngineException) {
-        throw e.toDomain()                           // no generated type escapes
-    } catch (e: Exception) {                         // InternalException or binding skew
-        throw DomainError.EngineBug("internal")
-    }
+    val cancellation = engineCall { engine.reserveJob(request.jobId) }
     val listener = object : ProgressListener {
         override fun onProgress(event: ProgressEvent) { trySend(event.toDomain()) }
     }
-    launch(Dispatchers.Default) {                    // engine work off the main thread
+    launch(Dispatchers.Default) {
         try {
-            engine.export(request.toFfi(), listener)
+            engineCall { engine.export(request.toFfi(), listener) }
             close()
-        } catch (e: EngineException) {
-            close(e.toDomain())
-        } catch (e: Exception) {                     // panic or skew; never render its text
-            close(DomainError.EngineBug("internal"))
+        } catch (e: Exception) {
+            close(e) // The mapper returns a domain exception or CancellationException.
         }
     }
-    awaitClose { cancellation.cancelJob() }   // the only cancel path
+    awaitClose { engineCall { cancellation.cancelJob() } }
 }.buffer(Channel.CONFLATED)
 ```
 
-Inside a client class, inject the engine and the dispatcher, launch the engine
-call on that dispatcher, and append `.flowOn(dispatcher)` after
-`.buffer(Channel.CONFLATED)`. Keep the `reserveJob` mapping and the final
-`catch (e: Exception)`: they stop a generated type, a panic message, and a skew
-error from leaving the wrapper.
+Run binding initialization and engine construction inside `engineCall` too.
+A checksum failure can raise `ExceptionInInitializerError` on the first access
+and `NoClassDefFoundError` on later calls. A missing native symbol can raise
+`UnsatisfiedLinkError`. These are all `LinkageError`. Stop using an incompatible
+library. Keep other JVM errors, such as `OutOfMemoryError`, outside this handler.
+
+Inject the engine and dispatcher into the client. Launch the engine call on
+that dispatcher and append `.flowOn(dispatcher)` after `.buffer(Channel.CONFLATED)`.
 
 If the collector cancels before the launched body runs, the body never starts
 (`CoroutineStart.DEFAULT`). `awaitClose` still sets the reserved flag, and the
@@ -501,7 +509,7 @@ that data out of the progress channel.
 ### Error translation
 
 ```kotlin
-private fun EngineException.toDomain(): Throwable = when (this) {
+private fun EngineException.toDomain(): Exception = when (this) {
     is EngineException.Cancelled -> CancellationException(message)
     is EngineException.InvalidRequest -> DomainError.RecoverableUser("invalid_request", message)
     is EngineException.NotFound -> DomainError.RecoverableData("not_found", message)
@@ -518,27 +526,9 @@ private fun EngineException.toDomain(): Throwable = when (this) {
 - An `else` arm is dead code. The generated reader throws
   `RuntimeException("invalid error enum value, something is very wrong!!")`
   for an unknown variant index before any `EngineException` exists.
-- `InternalException` (a Rust panic, with the panic text as its message) and
-  that `RuntimeException` are not `EngineException`s. The final
-  `catch (e: Exception)` in the bridge sends both to the engine-bug bucket. In
-  the bridge above it cannot swallow a coroutine cancellation, because the
-  wrapped engine calls block and do not suspend.
-- A UniFFI `async fn` export is a `suspend fun`, and a cancelled caller sees
-  `CancellationException` at the call. That is an `Exception`, so a final
-  `catch (e: Exception)` around it turns cancellation into `EngineBug` and the
-  coroutine tree stays alive. Rethrow it before the generic catch:
-
-  ```kotlin
-  try {
-      engine.exportAsync(request.toFfi())               // suspends
-  } catch (e: CancellationException) {
-      throw e                                         // cancellation is not an engine bug
-  } catch (e: EngineException) {
-      throw e.toDomain()
-  } catch (e: Exception) {
-      throw DomainError.EngineBug("internal")
-  }
-  ```
+- `engineCall` maps a Rust panic (`InternalException`) and a reader's
+  `RuntimeException` to the engine-bug bucket. It preserves `CancellationException`
+  during a suspend call, such as `engineCall { engine.exportAsync(request.toFfi()) }`.
 - The mapper lives in the engine wrapper module. Nothing above it imports a
   generated type.
 
@@ -735,6 +725,7 @@ single-protocol test suite misses.
 | Cancel while waiting | Cancel the consuming task or Kotlin collection while it waits for progress. | The termination handler signals the job and its worker exits. |
 | Engine error mid-job | Force a recoverable failure. | Stream throws the mapped domain error; partial output removed; `job_id` in the log lines matches the request. |
 | Engine panic | Call a test-only export, behind a `cfg` or a Cargo feature, that panics inside the export. | Engine-bug bucket; the panic text is not in the UI. |
+| Kotlin load failure | Use an incompatible binding or a missing native symbol in a fresh JVM. Exercise first initialization and later access. | Both report the stable incompatible-bindings error. Other JVM errors propagate. |
 | Newer library, older binding | Load a library whose `EngineError` has a variant that the binding does not know, and return that variant. | Engine-bug bucket, no crash, and no raw text in the UI. |
 | Redaction | Trigger an error whose internal message contains a path and a source chain. | The boundary message and the log sink contain neither. |
 | Listener throws | Host listener implementation raises. | The job ends with `Unexpected` (engine-bug bucket) or the documented alternative policy; partial output removed; nothing unwinds across the boundary. |

@@ -138,9 +138,8 @@ Every kind lands in exactly one UX bucket on the native side.
 
 Assign a bucket to a new kind in the same change.
 
-End every Kotlin wrapper `try` with a `catch (e: Exception)` that maps to the
-engine-bug bucket; around a `suspend` call, rethrow `CancellationException`
-first. Read the "Error translation" sections of
+In Kotlin, map `LinkageError` at binding initialization and use. Preserve
+`CancellationException`. Map other unexpected exceptions to the engine-bug bucket. Read the "Error translation" sections of
 [`references/platform-bridges.md`](references/platform-bridges.md) when you
 write a mapper.
 
