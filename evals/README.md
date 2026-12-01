@@ -201,10 +201,11 @@ uv run --with pyyaml python3 evals/outcome/cross_agent.py report --out "$OUT"
   and reference fixes, out of every agent's reach.
 - The probe. `probe` turns off every plugin that the Claude account syncs into the login home,
   then asks each configuration twice which skills it can load. It fails unless the catalog is
-  present only in the skills arm, the two Claude arms match exactly outside the catalog, Codex
+  complete in each skills-arm observation and absent in the control arm, the two Claude arms match exactly outside the catalog, Codex
   names nothing outside the catalog and its built-in `.system` set, and no unexpected plugin, MCP
   server, or memory file loads. `run` refuses to start without a passing probe in `$OUT`. What
-  stays in both arms alike: Claude's built-in skills and the skills that the account syncs, and
+  the probe checks differs by client. It reads the initial inventory for Claude and the returned
+  list of names for Codex. An incomplete answer fails the probe. What stays in both arms alike: Claude's built-in skills and the skills that the account syncs, and
   Codex's built-in skills.
 - Routes. The children get a built environment with no API key, base-URL override, or
   cloud-provider route, and a neutral git identity with signing off. `preflight` refuses a shell

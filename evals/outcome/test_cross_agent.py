@@ -338,6 +338,26 @@ class Probe(unittest.TestCase):
     def test_clean_arms_pass(self):
         self.assertEqual(self.judge(self.clean()), [])
 
+    def test_missing_catalog_skills_fail_in_each_arm(self):
+        for agent in ("claude", "codex"):
+            with self.subTest(agent=agent):
+                results = self.clean()
+                results[f"{agent}-skills"]["seen"].remove("rust-tdd")
+                self.assertIn(f"{agent}-skills: missing catalog skills ['rust-tdd']", self.judge(results))
+
+    def test_run_rejects_a_previously_accepted_incomplete_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            skill = out / "catalog/skills/rust-tdd"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").touch()
+            (out / "probe.json").write_text(json.dumps({"ok": True, "agents": ["claude"]}))
+            (out / "probe-first.json").write_text(json.dumps({"claude-skills": {"seen": []}}))
+            args = argparse.Namespace(out=out, dry_run=False, agents="claude")
+            with mock.patch.object(ca, "tasks", return_value=[]), mock.patch.object(ca, "environment") as env:
+                self.assertEqual(ca.run(args), 1)
+                env.assert_not_called()
+
     def test_a_failed_probe_run_fails(self):
         results = self.clean()
         results["claude-none"]["ok_run"] = False

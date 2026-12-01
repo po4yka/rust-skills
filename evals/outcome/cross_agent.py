@@ -124,8 +124,8 @@ def load_toml(path: Path) -> dict:
         return tomllib.load(handle)
 
 
-def catalog_names() -> list[str]:
-    return sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md"))
+def catalog_names(directory: Path = SKILLS) -> list[str]:
+    return sorted(p.parent.name for p in directory.glob("*/SKILL.md"))
 
 
 GRADER_TYPES = {"regex", "tool_used", "llm", "tool_order", "file_exists", "baseline"}
@@ -736,6 +736,11 @@ def probe_once(config: str, args: argparse.Namespace, label: str) -> dict:
             and bool(norm["final"].strip()), "seen": sorted(seen), **extra}
 
 
+def missing_inventory(config: str, seen: list[str], names: set[str]) -> list[str]:
+    missing = names.difference(seen)
+    return [f"{config}: missing catalog skills {sorted(missing)}"] if missing else []
+
+
 def judge_probe(results: dict[str, dict], names: set[str], user_names: set[str],
                 codex_system: set[str]) -> list[str]:
     """Pure check of probe results. Returns the failures.
@@ -753,8 +758,7 @@ def judge_probe(results: dict[str, dict], names: set[str], user_names: set[str],
         for result in pair.values():
             if not result["ok_run"]:
                 failures.append(f"{result['config']}: the probe run failed")
-        if len(set(with_s["seen"]) & names) < len(names) - 4:
-            failures.append(f"{agent}-skills: sees {len(set(with_s['seen']) & names)}/{len(names)} catalog skills")
+        failures.extend(missing_inventory(f"{agent}-skills", with_s["seen"], names))
         if set(without["seen"]) & names:
             failures.append(f"{agent}-none: sees catalog skills {sorted(set(without['seen']) & names)}")
         background = (set(with_s["seen"]) - names, set(without["seen"]) - names)
@@ -783,8 +787,8 @@ def probe(args: argparse.Namespace) -> int:
     """Finds account-synced Claude plugins, turns them off for every Claude run, then asks each
     configuration what it can load, twice, and requires the arms to differ only in the catalog."""
     args.out.mkdir(parents=True, exist_ok=True)
-    snapshot(args.out)
-    names = set(catalog_names())
+    catalog = snapshot(args.out)
+    names = set(catalog_names(catalog / "skills"))
     user_names = {p.name for d in (Path.home() / ".claude/skills", Path.home() / ".agents/skills",
                                    Path.home() / ".codex/skills") if d.is_dir() for p in d.iterdir()}
     codex_system = {p.name for p in (args.codex_home / "skills/.system").glob("*") if p.is_dir()}
@@ -894,6 +898,19 @@ def run(args: argparse.Namespace) -> int:
     if not probed.get("ok") or not set(args.agents.split(",")) <= set(probed.get("agents", [])):
         say(f"run: no passing probe for {args.agents} in {args.out}; run `probe` first")
         return 1
+    # Older probes allowed four omissions. Check the saved observations before spending a run.
+    names = set(catalog_names(args.out / "catalog/skills"))
+    for attempt in ("first", "second"):
+        path = args.out / f"probe-{attempt}.json"
+        results = json.loads(path.read_text()) if path.is_file() else {}
+        for agent in args.agents.split(","):
+            config = f"{agent}-skills"
+            if config not in results or not names:
+                say(f"run: missing {config} inventory for {attempt} probe or empty catalog snapshot")
+                return 1
+            if problems := missing_inventory(config, results[config]["seen"], names):
+                say(f"run: {attempt} probe: {problems[0]}")
+                return 1
     info = environment(args)
     env_file = args.out / "environment.json"
     if env_file.is_file():
