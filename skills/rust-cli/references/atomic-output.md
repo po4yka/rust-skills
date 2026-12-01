@@ -20,7 +20,9 @@ output, use this transaction:
 6. Close handles that prevent replacement on the target platform.
 7. Commit with one platform-supported atomic no-replace or replace operation
    that matches the overwrite policy.
-8. Sync the parent directory on Unix when rename durability is required.
+8. Sync the parent directory on Unix when rename durability is required. If the
+   sync fails, report that the new output is visible and crash durability is unknown.
+   Leave the new destination in place.
 9. Remove a leftover temporary file on ordinary failure when safe.
 
 The temporary file must use the same filesystem as the destination. A rename
