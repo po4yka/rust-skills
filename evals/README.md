@@ -216,12 +216,15 @@ uv run --with pyyaml python3 evals/outcome/cross_agent.py report --out "$OUT"
   that has a route. Cost fields are the CLIs' estimates; they do not measure subscription quota.
 - Grading. The runner scores the `regex` and `tool_used` graders itself; `tool_used` sees shell
   commands only. One Claude judge scores the judged criteria of each run in one call, under a
-  label derived from the seed and the run, from a record with the skill loads removed, and with
+  label derived from the seed recorded in `environment.json` and the run, from a record with the skill loads removed, and with
   paths, agent and model names, and catalog skill names redacted. The judge sees the final diff
   of the workspace rather than each edit, because Codex reports an edit by path only.
 - Restart. `run` and `grade` skip finished work. A run that ends in an error, or stalls on a
   usage limit, is retried on the next `run`; a timeout is a result. Ctrl-C stops every running
   agent. `run` refuses an output directory whose catalog, CLI versions, or models changed.
+- Each case, configuration, and run number has one grade file. If two files hold the same run,
+  `grade` and `report` list both paths and stop. Inspect the files before moving the superseded
+  file out of `grades/`.
 - Re-grade. After a grader changes, `grade --regrade <name>,<name>` judges only those graders
   again on the recorded runs, with no new agent run. Each verdict records a hash of its grader
   definition (`revision`). A grader is judged again only when that hash differs from the

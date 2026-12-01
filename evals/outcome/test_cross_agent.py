@@ -519,6 +519,38 @@ class GradeOrchestration(unittest.TestCase):
             self.assertEqual(ca.grade(args), 2)
             self.assertIn("typo", say.call_args.args[0])
 
+    def test_grade_uses_experiment_seed_and_reports_duplicate_files(self):
+        case = {"graders": [{"name": "one", "type": "llm"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            args = argparse.Namespace(out=out, case="c", regrade="", seed="different")
+            (out / "environment.json").write_text(json.dumps({"seed": "original"}))
+            directory = out / "runs/c/claude-none/1"
+            directory.mkdir(parents=True)
+            meta = {"case": "c", "config": "claude-none", "run": 1, "status": "done"}
+            (directory / "meta.json").write_text(json.dumps(meta))
+            verdict = {**meta, "verdicts": {"one": {"pass": True}}}
+            with mock.patch.object(ca, "case_names", return_value=["c"]), \
+                 mock.patch.object(ca, "load_case", return_value=case), \
+                 mock.patch.object(ca, "grade_one", return_value=verdict) as grader:
+                self.assertEqual(ca.grade(args), 0)
+                label = ca.label_for("original", "c", "claude-none", 1)
+                path = out / "grades/c" / f"{label}.json"
+                self.assertTrue(path.is_file())
+                args.seed = "another"
+                self.assertEqual(ca.grade(args), 0)
+                grader.assert_called_once()
+                # A single legacy file keeps its identity across regrades.
+                legacy = path.with_name("run-old-seed.json")
+                path.rename(legacy)
+                self.assertEqual(ca.grade(args), 0)
+                self.assertFalse(path.exists())
+                path.write_text(legacy.read_text())
+                self.assertEqual(ca.grade(args), 2)
+                self.assertEqual(ca.report(args), 2)
+                self.assertFalse((out / "report.md").exists())
+                grader.assert_called_once()
+
     def test_preflight_reports_invalid_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

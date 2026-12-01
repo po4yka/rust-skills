@@ -1142,6 +1142,21 @@ def merge_regrade(stored: dict, fresh: dict, case: dict) -> dict:
             "regraded": sorted(set(stored.get("regraded", [])) | set(fresh["verdicts"]))}
 
 
+def saved_grades(out: Path, cases) -> dict:
+    """Index grade files by run identity. Historical label seeds can give one run two files."""
+    found = {}
+    for case_name in cases:
+        for path in sorted((out / "grades" / case_name).glob("run-*.json")):
+            data = json.loads(path.read_text())
+            if data["case"] != case_name:
+                raise ValueError(f"{path} belongs to case {data['case']}")
+            key = (case_name, data["config"], data["run"])
+            if key in found:
+                raise ValueError(f"duplicate grades for {key}: {found[key][0]} and {path}")
+            found[key] = (path, data)
+    return found
+
+
 def grade(args: argparse.Namespace) -> int:
     names = catalog_names()
     problems = 0
@@ -1154,6 +1169,16 @@ def grade(args: argparse.Namespace) -> int:
     if unknown := regrade - known:
         say(f"grade: unknown scored grader(s) for the selected cases: {', '.join(sorted(unknown))}")
         return 2
+    env_path = args.out / "environment.json"
+    seed = json.loads(env_path.read_text()).get("seed") if env_path.is_file() else None
+    if not isinstance(seed, str):
+        say("grade: environment.json has no experiment seed")
+        return 2
+    try:
+        existing = saved_grades(args.out, cases)
+    except ValueError as error:
+        say(f"grade: {error}")
+        return 2
     for case_name, case in cases.items():
         revisions = {g["name"]: grader_revision(g) for g in scored_graders(case)}
         subset = regrade & revisions.keys()
@@ -1161,17 +1186,19 @@ def grade(args: argparse.Namespace) -> int:
             meta = json.loads(meta_path.read_text())
             if meta["status"] not in ("done", "timeout"):
                 continue
-            label = label_for(args.seed, case_name, meta["config"], meta["run"])
+            key = (case_name, meta["config"], meta["run"])
+            label = label_for(seed, *key)
             out = args.out / "grades" / case_name / f"{label}.json"
             stored, only = None, None
-            if out.is_file():
-                stored = json.loads(out.read_text())
-                if (stored.get("config"), stored.get("run")) != (meta["config"], meta["run"]):
-                    stored = None
-                else:
-                    only = stale_graders(stored, subset, revisions)
-                    if not only:
-                        continue
+            if key in existing:
+                out, stored = existing[key]
+                label = out.stem
+                only = stale_graders(stored, subset, revisions)
+                if not only:
+                    continue
+            elif out.exists():
+                say(f"grade: label collision at {out} for {key}")
+                return 2
             try:
                 result = grade_one(case, meta_path.parent, args, names, only=only)
                 if stored:
@@ -1225,8 +1252,11 @@ def ask_judge(prompt: str, args: argparse.Namespace) -> list[dict] | None:
 def report(args: argparse.Namespace) -> int:
     configs = list(CONFIGS)
     selected = case_names(args.case)
-    grades = [json.loads(p.read_text()) for p in (args.out / "grades").glob("*/run-*.json")]
-    grades = [g for g in grades if g["case"] in selected]
+    try:
+        grades = [data for _, data in saved_grades(args.out, selected).values()]
+    except ValueError as error:
+        say(f"report: {error}")
+        return 2
     lines = ["| Case | " + " | ".join(configs) + " |", "| --- |" + " ---: |" * len(configs)]
     totals = {c: [0, 0] for c in configs}
     per_grader: dict[str, dict[str, list[int]]] = {}
@@ -1310,7 +1340,7 @@ def main() -> int:
     parser.add_argument("--claude-model", default=DEFAULT_CLAUDE_MODEL)
     parser.add_argument("--codex-model", default="", help="default: the Codex login's default model")
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
-    parser.add_argument("--seed", default="outcome-v1", help="seed of the blind labels")
+    parser.add_argument("--seed", default="outcome-v1", help="with run: save the seed for blind grade labels")
     parser.add_argument("--dry-run", action="store_true", help="with run: build workspaces, start nothing")
     parser.add_argument("--regrade", default="",
                         help="with grade: comma-separated graders to judge again where their definition changed")
