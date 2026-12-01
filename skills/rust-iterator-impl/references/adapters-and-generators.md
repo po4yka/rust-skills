@@ -74,18 +74,22 @@ passes with either. The indices are mirrored. Assert on the pair, not on the ele
 A `move` closure owns the state, and the function returns `impl Iterator`:
 
 ```rust,run
-fn evens(limit: u32) -> impl Iterator<Item = u32> {
-    let mut next = 0;
+fn evens(range: std::ops::Range<u32>) -> impl Iterator<Item = u32> {
+    let mut next = range.start.checked_add(range.start % 2);
     std::iter::from_fn(move || {
-        if next >= limit { return None; }
-        next += 2;
-        Some(next - 2)
+        let value = next.filter(|&value| value < range.end)?;
+        next = value.checked_add(2);
+        Some(value)
     })
 }
 
 fn main() {
-    assert_eq!(evens(10).collect::<Vec<_>>(), vec![0, 2, 4, 6, 8]);
-    assert_eq!(evens(10).size_hint(), (0, None));
+    assert_eq!(evens(1..10).collect::<Vec<_>>(), vec![2, 4, 6, 8]);
+    assert_eq!(evens(0..10).size_hint(), (0, None));
+    let mut tail = evens(u32::MAX - 1..u32::MAX);
+    assert_eq!(tail.next(), Some(u32::MAX - 1));
+    assert_eq!(tail.next(), None);
+    assert_eq!(evens(u32::MAX..u32::MAX).next(), None);
 }
 ```
 
