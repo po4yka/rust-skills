@@ -34,6 +34,9 @@ description ratchet; the total fell from 22,304 to 22,295 characters.
 
 Owning skill loaded:
 
+The original counter also counted path mentions and failed reads. These historical counts
+need a new report from the saved events to establish confirmed loads.
+
 | Case | Claude, baseline | Claude, after | Codex, baseline | Codex, after |
 | --- | ---: | ---: | ---: | ---: |
 | ffi-swift-c-abi | 1/3 | 3/3 | 3/3 | 3/3 |

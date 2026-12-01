@@ -36,7 +36,7 @@ Measured with [evals/outcome/](evals/README.md) on Claude Code (`claude-opus-5-5
 
 Both models already fix most planted defects on their own, so the overall gain is about one
 grader in 84. On Claude, the `evals/plugin` suite scored 1.00 with and without the plugin on all
-six cases, and Claude loaded the owning skill in 10 of 18 outcome runs; the planted-defect row
+six cases. The original skill-load counter also counted failed reads. The planted-defect row
 was measured on a 44-skill snapshot. Read the rows above as the cases where the catalog changed
 the result, not as an average effect. The skills matter most where a model does not know the verifier or the process:
 the API diff of a release, a port that keeps its tests and records the original's output. The

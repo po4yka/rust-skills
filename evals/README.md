@@ -207,6 +207,10 @@ uv run --with pyyaml python3 evals/outcome/cross_agent.py report --out "$OUT"
   the probe checks differs by client. It reads the initial inventory for Claude and the returned
   list of names for Codex. An incomplete answer fails the probe. What stays in both arms alike: Claude's built-in skills and the skills that the account syncs, and
   Codex's built-in skills.
+- The owning-skill count uses successful Skill and file-read tool results. Shell evidence requires
+  a successful single-file `cat`, `head`, `tail`, or `sed -n` display with output. Other shell
+  forms can undercount reads. The report recalculates older counts from recorded events when
+  it has the catalog snapshot. Runs without this evidence stay out of the load denominator.
 - Routes. The children get a built environment with no API key, base-URL override, or
   cloud-provider route, and a neutral git identity with signing off. `preflight` refuses a shell
   that has a route. Cost fields are the CLIs' estimates; they do not measure subscription quota.

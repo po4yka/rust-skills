@@ -57,6 +57,9 @@ The other 20 graders gave the same count in every arm, most of them 3/3.
 
 Routing, the owning skill loaded in the skills arm:
 
+The original counter also counted path mentions and failed reads. These historical counts
+need a new report from the saved events to establish confirmed loads.
+
 | Case | claude-skills | codex-skills |
 | --- | ---: | ---: |
 | build-release-bump | 3/3 | 3/3 |
@@ -118,8 +121,8 @@ Every changed verdict was read against its evidence. Two notes:
    model; in one it turned off the offline setting to fetch `loom`. The first grader did not
    credit that (defect 2, now fixed). Codex rarely reports the red failure and the test count
    that `rust-tdd` asks for: 1 of 6 runs over both arms.
-4. Claude does not load the owning skill reliably: 10 of 18 runs, against 17 of 18 for Codex.
-   It never loaded `rust-borrow-semantics` for a `match` scrutinee deadlock, and it chose
+4. The old counter recorded 10 of 18 runs for Claude and 17 of 18 for Codex.
+   These counts include unconfirmed reads. It recorded no load of `rust-borrow-semantics` for a `match` scrutinee deadlock, and it chose
    `rust-hot-path` over `rust-copy-on-write` for "the heap profile names an allocation site".
    These are routing problems in the descriptions, and `evals/routing/` does not show them,
    because there the question forces a choice.
