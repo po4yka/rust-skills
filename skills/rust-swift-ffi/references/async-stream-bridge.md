@@ -8,8 +8,7 @@ an `AsyncStream`. It assumes the `Engine` class, a `nonisolated` `Sendable`
 declare: `void rs_job_cancel(rs_job_t * _Nonnull job)`, which is idempotent and
 thread-safe, and `void rs_job_release(rs_job_t * _Nullable job)`, which never
 blocks. Put the extension in the file that declares `Engine`, so that it can
-read `private let raw`. With Swift 6.4, the snippet compiles and runs against a
-C stub under Thread Sanitizer with no report, in three configurations: Swift 6
+read `private let raw`. Test the bridge against the C implementation under Thread Sanitizer. Use Swift 6
 mode with `nonisolated` default isolation, Swift 6 mode with `MainActor`
 default isolation, and the Xcode 27 app template settings (Swift 5 mode,
 `MainActor` default isolation, approachable concurrency).
@@ -17,9 +16,9 @@ default isolation, and the Xcode 27 app template settings (Swift 5 mode,
 Hold the continuation in the retained context box.
 `AsyncStream.Continuation` is `Sendable`, so the trampoline yields directly
 from the Rust thread. Finish the stream in the release callback, because Rust
-calls it once after the last event. Cancel from `onTermination`. It fires when
-the consumer stops or its task is cancelled, and also after `finish()`, so
-cancel must be idempotent.
+calls it once after the last event. Return an explicit cancel action with the
+stream. Run it in the consumer's `defer` when the loop ends early. Install it
+in `onTermination` for cancellation while waiting for an event.
 
 ```swift
 nonisolated final class Job: @unchecked Sendable {
@@ -47,7 +46,7 @@ nonisolated let finishStream: rs_context_release_fn = { context in
 
 // An extension does not inherit `nonisolated` from the class.
 nonisolated extension Engine {
-    func progressStream() throws -> AsyncStream<JobProgress> {
+    func startProgress() throws -> (events: AsyncStream<JobProgress>, cancel: @Sendable () -> Void) {
         let (stream, continuation) = AsyncStream.makeStream(
             of: JobProgress.self, bufferingPolicy: .bufferingNewest(1))
         let context = Unmanaged.passRetained(StreamBox(continuation)).toOpaque()
@@ -57,8 +56,9 @@ nonisolated extension Engine {
             throw EngineError(taking: &error)
         }
         let job = Job(rawJob)
-        continuation.onTermination = { _ in job.cancel() }
-        return stream
+        let cancel: @Sendable () -> Void = { job.cancel() }
+        continuation.onTermination = { _ in cancel() }
+        return (stream, cancel)
     }
 }
 ```
@@ -67,7 +67,11 @@ nonisolated extension Engine {
 Rust finishes first, the handler does not run at `finish()`. It runs with
 `.cancelled` when the stream is deallocated, and it cancels a terminal job,
 which is harmless because `rs_job_cancel` is idempotent. The `Job` releases
-with the handler.
+when both the handler and the returned cancel action release it.
+
+At the start of the consuming scope, call `let job = try engine.startProgress()`
+and install `defer { job.cancel() }`. Iterate `job.events`. Test `break` with the
+stream still alive and assert that the worker observes cancel.
 
 Use `AsyncThrowingStream` and `finish(throwing:)` when the terminal event
 carries an error.

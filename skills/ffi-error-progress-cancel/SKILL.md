@@ -41,9 +41,8 @@ A green Rust test suite shows none of these defects.
   uncatchable fatal error. Use one atomic store on the handle. In the worker
   guard's `Drop`, recover registry lock poison with `lock().unwrap_or_else(PoisonError::into_inner)`. Map
   poison to a typed error on throwing paths such as `reserve_job`.
-- **One cancel path per bridge.** Only `awaitClose` (Kotlin) and
-  `onTermination` (Swift) call `cancelJob`, so a dropped stream still stops the
-  worker.
+- Kotlin signals cancel in `awaitClose`. Swift exposes one cancel action for
+  `onTermination` and for `defer` when the consumer leaves its scope.
 - **A fresh caller-supplied `job_id` per invocation:** it identifies the reservation the worker registers.
 - **A cancel after completion is a no-op** that keeps the finished output.
 - **Progress never changes output.** A slow or absent progress consumer must not
@@ -68,7 +67,7 @@ neither wrapper.
 | Determinism | A golden test: identical output bytes with a no-op and a recording listener. |
 | Cancel latency and cleanup | A stress-looped test that cancels mid-stage, expects `Cancelled` within the budget, and finds no partial output. |
 | Kotlin bridge | A `kotlinx-coroutines-test` `runTest` that cancels the Flow and asserts one `cancelJob` call and no live worker, plus the drop-without-cancel case. |
-| Swift bridge | A test that cancels the consuming `Task`, plus one that drops the stream, built in Swift 6 mode with the app target's default isolation. |
+| Swift bridge | Cancel a waiting `Task`. Separately exit the loop early with the stream retained. Assert worker exit in both cases. |
 
 Run device or emulator lanes when the change touches threading or lifecycle
 teardown; without a device, report that lane as not run, not as passed. Read

@@ -37,8 +37,8 @@ item that the change touches.
       The returned handle can cancel before launch without accessing the registry.
 - [ ] `cancel_job` and the registry `release` cannot panic, including after lock
       poison.
-- [ ] `awaitClose` and `onTermination` are the only cancel paths, and
-      `onTermination` is set before the task starts. `Cancelled` maps to
+- [ ] Kotlin uses `awaitClose`. Swift installs `onTermination` before launch and
+      exposes the same cancel action for `defer` on early consumer exit. `Cancelled` maps to
       `CancellationException` and `CancellationError`.
 - [ ] Cancellation is observed within a written-down stage or iteration budget.
 

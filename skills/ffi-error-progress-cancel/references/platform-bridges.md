@@ -10,7 +10,7 @@ Contents:
    cleanup, panic and listener-failure policy, async exports
 2. Kotlin bridge: the `callbackFlow` bridge, backpressure, error translation,
    threading
-3. Swift bridge: full shape, the single cancel path, listener, error
+3. Swift bridge: full shape, consumer lifetime, listener, error
    translation, actor isolation
 4. Test matrix
 5. Canonical sources
@@ -579,34 +579,34 @@ generate a `JNI_OnLoad`, so seed the singleton yourself:
 ```swift
 actor EngineClient {
     private let ffi: Engine                          // generated UniFFI object
+    init(ffi: Engine) { self.ffi = ffi }
 
     nonisolated func export(
         request: ExportRequest                       // must be Sendable
-    ) -> AsyncThrowingStream<ExportProgress, Error> {
-        let ffi = self.ffi                           // a Sendable local for the closures
-        return AsyncThrowingStream(ExportProgress.self, bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let cancellation: JobCancellation
+    ) throws -> (events: AsyncThrowingStream<ExportProgress, Error>, cancel: @Sendable () -> Void) {
+        let ffi = self.ffi
+        let cancellation: JobCancellation
+        do {
+            cancellation = try ffi.reserveJob(jobId: request.jobId)
+        } catch {
+            throw EngineClient.map(error)
+        }
+        let cancel: @Sendable () -> Void = { cancellation.cancelJob() }
+        let (events, continuation) = AsyncThrowingStream<ExportProgress, Error>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        continuation.onTermination = { _ in cancel() }
+        let listener = ProgressListenerImpl { event in
+            continuation.yield(event.toDomain())
+        }
+        Thread {
             do {
-                cancellation = try ffi.reserveJob(jobId: request.jobId)
+                _ = try ffi.export(request: request.toFfi(), listener: listener)
+                continuation.finish()
             } catch {
                 continuation.finish(throwing: EngineClient.map(error))
-                return
             }
-            continuation.onTermination = { _ in
-                cancellation.cancelJob()  // also runs after finish; idempotent
-            }
-            let listener = ProgressListenerImpl { event in
-                continuation.yield(event.toDomain())
-            }
-            Thread {                                 // not the cooperative pool
-                do {
-                    _ = try ffi.export(request: request.toFfi(), listener: listener)
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: EngineClient.map(error))
-                }
-            }.start()
-        }
+        }.start()
+        return (events, cancel)
     }
 }
 
@@ -623,14 +623,23 @@ nonisolated final class ProgressListenerImpl: ProgressListener {
 }
 ```
 
-### `onTermination` is the only cancel path
+### Consumer lifetime
 
-Putting `cancelJob` in `onTermination` means:
+The consumer owns the cancellation action. Signal it when the consumption scope
+exits, including an early return, a throw, or a loop that ends with `break`.
+A retained stream can accept more events after a loop exits.
 
-- there is exactly one cancel call site to review;
-- a consumer that walks away from the stream still cancels the engine;
-- `cancelJob` also runs on the completion path, which is harmless because it
-  is idempotent and the handle refers only to its original job.
+```swift
+func firstProgress(client: EngineClient, request: ExportRequest) async throws -> ExportProgress? {
+    let job = try client.export(request: request)
+    defer { job.cancel() }
+    for try await event in job.events { return event }
+    return nil
+}
+```
+
+Use the same action in `onTermination` for task cancellation while waiting for
+an event. Both paths can signal the atomic flag. A signal after completion is harmless.
 
 Assign `onTermination` before the worker starts. The stream calls the handler
 once, on the first of `finish()`, `finish(throwing:)`, consumer cancellation,
@@ -722,7 +731,8 @@ single-protocol test suite misses.
 | Launch failure | Reserve an id, then fail before the worker starts. | Rust launch: the launch guard removes the entry immediately. Host launch that never starts: the entry is reaped after the TTL. |
 | Abandoned reservation | Reserve without register or release, advance past the TTL, then reserve again. | The stale entry is reaped and capacity becomes available. |
 | Poisoned registry | Call a test-only export, behind a `cfg` or a Cargo feature, that panics while it holds the registry lock. Then call `cancel_job` and `reserve_job` from the Kotlin and Swift smoke tests. | `cancel_job` returns normally, and `reserve_job` throws a typed error in the engine-bug bucket. No `InternalException`, no Swift fatal error. The Rust registry test covers `release` after poison. |
-| Consumer drops the stream | Collector goes out of scope without cancelling. | `awaitClose` / `onTermination` fires, `cancel_job` is called, no worker thread survives. |
+| Swift early exit | Keep the stream alive and leave the loop after one event. | Scope cleanup signals cancel and the worker exits. |
+| Cancel while waiting | Cancel the consuming task or Kotlin collection while it waits for progress. | The termination handler signals the job and its worker exits. |
 | Engine error mid-job | Force a recoverable failure. | Stream throws the mapped domain error; partial output removed; `job_id` in the log lines matches the request. |
 | Engine panic | Call a test-only export, behind a `cfg` or a Cargo feature, that panics inside the export. | Engine-bug bucket; the panic text is not in the UI. |
 | Newer library, older binding | Load a library whose `EngineError` has a variant that the binding does not know, and return that variant. | Engine-bug bucket, no crash, and no raw text in the UI. |
