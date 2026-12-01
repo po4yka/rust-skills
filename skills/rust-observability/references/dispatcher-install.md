@@ -16,14 +16,16 @@ Contents:
 
 ## Why one install
 
-An application can load two FFI crates from the same workspace. If each one
-installs a subscriber, the second install returns an error that an init
-function usually discards. That boundary then stays silent for the life of the
-process.
+Crates linked to the same copy of `tracing-core` share a global dispatcher.
+A second install fails. Put the dispatcher and sink registry in the binary
+or bootstrap library and let each boundary in that image register a sink.
 
-Put the dispatcher and the sink registry in one shared observability crate.
-Install the dispatcher once. Let every boundary add its sink to the registry
-owned by that installed subscriber.
+Separately built `cdylib` plugins can each link their own copy of the same
+crate. A successful install in the host leaves those plugin callsites without
+a subscriber. Install one local subscriber in each such plugin. Pass it a
+versioned C ABI callback that delivers redacted records to the host. Keep the
+callback valid until the plugin stops emitting. Use ABI-safe fields and an
+explicit record lifetime. Keep Rust trait objects inside their linked image.
 
 ## The sink registry
 
@@ -57,7 +59,7 @@ filter mutation. Rebuild after a change to `max_level_hint` too.
 
 ## Bridge `log` once
 
-The `log` crate allows one logger per process. Each of these installs one:
+Each linked copy of the `log` crate allows one global logger. Each of these installs one:
 
 - `android_logger::init_once`. When another logger is already set, it fails
   silently.
@@ -98,7 +100,7 @@ when it drops, the writer thread stops and later events are lost.
 ## Test the install
 
 Cover this with one process-level test. Put it alone in its own integration-test
-file: the global install succeeds once per process, and `cargo test` runs all
+file: the test binary shares one global dispatcher, and `cargo test` runs all
 tests of one file in one process. cargo-nextest, when installed, runs each test
 in its own process.
 
@@ -115,6 +117,10 @@ in its own process.
 5. Assert that a duplicate ID is rejected without replacing the original sink.
 6. Emit one event with a message, a `%` value, and an undeclared field. Assert
    that the sink record holds only the declared fields and no message.
+
+For plugins, load two separately built libraries into the same host. Emit a
+distinct record from each through the ABI. Assert that the host receives each
+record once with its source ID and allowed fields.
 
 ## Host, bootstrap, and embedded sink
 
@@ -147,9 +153,8 @@ different part of an event.
   visitor. **Never the message.** An error arrives as its kind, a frozen
   enumeration case, and nothing else.
 
-Only a host binary and the bootstrap `cdylib` depend on `tracing-subscriber`.
-Engine crates, the shared observability crate, and inner FFI library crates do
-not. Put the layer in the host instead.
+Keep the subscriber layer in the binary or library that owns each dispatcher.
+Keep engine crates and inner FFI crates independent of that layer.
 
 ### An Android bootstrap sink
 

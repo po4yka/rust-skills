@@ -14,12 +14,10 @@ to see which rules apply.
 
 ## The six rules that are not style
 
-1. **One dispatcher install per process.** Only the host (the binary, or the
-   application-owned outermost bootstrap `cdylib`) calls
-   `tracing::subscriber::set_global_default`, once, at process bootstrap. Its
-   subscriber owns a fan-out registry for all embedded sinks. Do not install
-   once per sink or per FFI boundary: the second install fails, and that
-   boundary stays silent.
+1. **One global dispatcher per linked copy of `tracing-core`.** If all
+   crates link into one binary or bootstrap `cdylib`, install once there.
+   An independently linked plugin can have its own globals. Forward its
+   redacted records through a host callback with a stable C ABI.
 2. **`skip_all` plus explicit `fields(...)` on every `#[instrument]`.** Without
    `skip_all` the macro records every argument through `Debug`. Do not add `err`
    or `ret` on a path that can reach a sink you do not control: they record the
@@ -169,9 +167,9 @@ in every crate of the binary.
 
 ## One dispatcher install, multiple sinks
 
-Put the dispatcher and the sink registry in one shared observability crate.
-`install_dispatcher` alone calls `set_global_default`; each FFI boundary only
-calls `register_sink`. Store the install result in a one-time state, and report
+Within one linked image, put the dispatcher and sink registry in one crate.
+Only `install_dispatcher` calls `set_global_default`. Each boundary in that
+image calls `register_sink`. Store the install result in a one-time state, and report
 the `set_global_default` and `LogTracer::init()` results separately to the host.
 Do not panic, and do not turn a diagnostic failure into a domain failure. Test
 the install alone in its own integration-test file.
@@ -183,7 +181,7 @@ subscriber, the `log` bridge (`android_logger`, `try_init()`), a
 
 ## Host, bootstrap, and embedded sink
 
-Only a host binary and the bootstrap `cdylib` depend on `tracing-subscriber`.
+Keep `tracing-subscriber` in the binary or library that owns each dispatcher.
 An embedded sink receives a redacted record and **never the message**. The
 host-and-sink section of the dispatcher reference says what each one sees.
 
