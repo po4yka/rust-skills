@@ -5,7 +5,10 @@ Run:
     python3 evals/routing/test_run.py
 """
 import importlib.util
+import json
 import pathlib
+import re
+import tempfile
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -62,6 +65,37 @@ class Lint(unittest.TestCase):
         rows[3]["expected"] = "rust-a"
         problems, _ = run.lint(rows, DESCRIPTIONS)
         self.assertTrue(any("near-miss expects" in p for p in problems))
+
+
+class BlindRequests(unittest.TestCase):
+    def test_live_batches_hide_labels_and_restore_ids_before_scoring(self):
+        rows = full_set()
+        expected_by_prompt = {}
+        for index, request in enumerate(rows):
+            request["prompt"] = f"Example task {index}"
+            expected_by_prompt[request["prompt"]] = request["expected"]
+
+        def answer(model, effort, system, user, schema):
+            for row in rows:
+                self.assertNotIn(row["id"], user)
+            pairs = re.findall(r"\[(q\d+)\]\n(Example task \d+)", user)
+            return {"answers": [{"id": key, "first": expected_by_prompt[prompt], "second": "none"}
+                                for key, prompt in reversed(pairs)]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp) / "result.json"
+            with mock.patch.object(run, "load_descriptions", return_value=DESCRIPTIONS), \
+                 mock.patch.object(run, "load_prompts", return_value=rows), \
+                 mock.patch.object(run, "ask_claude_cli", side_effect=answer), \
+                 mock.patch.object(sys, "argv", ["run.py", "--provider", "claude-cli", "--model", "test",
+                                                 "--runs", "2", "--batch-size", "3", "--out", str(out)]):
+                self.assertEqual(run.main(), 0)
+            result = json.loads(out.read_text())
+        self.assertEqual(result["scores"]["positive"]["top1"], 1.0)
+        self.assertEqual(result["scores"]["near-miss"]["top1"], 1.0)
+        for answers in result["answers"]:
+            self.assertEqual(set(answers), {r["id"] for r in rows})
+            self.assertTrue(all(answer["id"] == key for key, answer in answers.items()))
 
 
 class Score(unittest.TestCase):

@@ -43,7 +43,8 @@ isolated login homes of the cross-agent outcome runner (below). The CLIs run wit
 all skills, commands, plugins, apps, and hooks off, so the listing in the prompt is the only one
 they see. A batch that fails counts its prompts as wrong, and the result says how many failed.
 
-A run sends batches of 22 prompts with the full listing, asks for a first and a second choice
+The runner shuffles requests and gives each one a batch-local ID such as `q1`. It restores the
+corpus ID locally when it scores the response. A run sends batches of 22 prompts with the full listing, asks for a first and a second choice
 from a closed list of skill names plus `none`, and writes `routing-<provider>-<model>-<date>.json`
 next to the runner (git ignores it). `--truncate N` keeps the first N characters of each
 description, which approximates a client that keeps only a prefix. `check.sh` runs `--lint` and

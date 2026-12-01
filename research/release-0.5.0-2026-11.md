@@ -25,6 +25,10 @@ Rust 1.100.0 and edition 2024 remained pinned.
 
 ## Routing evaluation
 
+**Withdrawn as a routing benchmark.** The runner sent corpus IDs to the model. Each ID named
+the expected skill on positive requests and the skill to exclude on near-misses. The table
+records the original answers. A new blind run is required to measure selection accuracy.
+
 Two runs per provider, 204 prompts per run, full descriptions, batch size 22,
 seed 20260924. Both final runs had zero failed, refused, or truncated batches.
 These are forced-choice measurements, not proof of spontaneous skill loading.

@@ -164,10 +164,17 @@ def answer_schema(names: list[str]) -> dict:
     }
 
 
-def build_messages(descriptions: dict[str, str], batch: list[dict]) -> tuple[str, str]:
+def build_messages(descriptions: dict[str, str], batch: dict[str, dict]) -> tuple[str, str]:
     listing = "\n".join(f"- {name}: {text}" for name, text in descriptions.items())
-    requests = "\n\n".join(f"[{row['id']}]\n{row['prompt']}" for row in batch)
+    requests = "\n\n".join(f"[{request_id}]\n{row['prompt']}" for request_id, row in batch.items())
     return SYSTEM.format(listing=listing), USER.format(requests=requests)
+
+
+def batches(rows: list[dict], size: int, seed: int):
+    order = rows[:]
+    random.Random(seed).shuffle(order)
+    for start in range(0, len(order), size):
+        yield {f"q{index}": row for index, row in enumerate(order[start:start + size], start=1)}
 
 
 def require_key(provider: str) -> None:
@@ -391,7 +398,7 @@ def main() -> int:
     names = list(descriptions)
     schema = answer_schema(names)
     if args.dry_run:
-        system, user = build_messages(descriptions, rows[: args.batch_size])
+        system, user = build_messages(descriptions, next(batches(rows, args.batch_size, args.seed)))
         print(system, "\n\n----- user -----\n", user, "\n\n----- schema -----\n", json.dumps(schema)[:400], "...", sep="")
         return 0
     if args.provider == "codex-cli" and not args.model:
@@ -406,19 +413,18 @@ def main() -> int:
     runs: list[dict[str, dict]] = []
     flags = {"refused_batches": 0, "truncated_batches": 0, "failed_batches": 0}
     for run in range(args.runs):
-        order = rows[:]
-        random.Random(args.seed + run).shuffle(order)
         by_id: dict[str, dict] = {}
-        for start in range(0, len(order), args.batch_size):
-            batch = order[start : start + args.batch_size]
+        for number, batch in enumerate(batches(rows, args.batch_size, args.seed + run), 1):
             system, user = build_messages(descriptions, batch)
             reply = ask(args.model, args.effort, system, user, schema)
             flags["refused_batches"] += bool(reply.get("refused"))
             flags["truncated_batches"] += bool(reply.get("truncated"))
             flags["failed_batches"] += bool(reply.get("failed"))
-            wanted = {row["id"] for row in batch}
-            by_id.update({a["id"]: a for a in reply.get("answers", []) if a.get("id") in wanted})
-            print(f"run {run + 1}/{args.runs}: {min(start + args.batch_size, len(order))}/{len(order)}", file=sys.stderr)
+            for answer in reply.get("answers", []):
+                if answer.get("id") in batch:
+                    case_id = batch[answer["id"]]["id"]
+                    by_id[case_id] = {**answer, "id": case_id}
+            print(f"run {run + 1}/{args.runs}: {min(number * args.batch_size, len(rows))}/{len(rows)}", file=sys.stderr)
         runs.append(by_id)
 
     scores = score(rows, runs)
