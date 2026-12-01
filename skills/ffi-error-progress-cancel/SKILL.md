@@ -13,7 +13,7 @@ long-running operation are one contract. Design them together.
 
 The core crate defines the error kinds. The FFI crate maps them to the flat
 boundary enum, exposes the progress listener as a foreign trait, and hosts
-`reserve_job(job_id)` and `cancel_job(job_id)` on the engine object. The worker
+`reserve_job(job_id)` on the engine. It returns a job handle with `cancel_job()`. The worker
 guard releases a reservation on every exit path; the host never does.
 [`references/platform-bridges.md`](references/platform-bridges.md) has the diagram.
 
@@ -38,14 +38,13 @@ A green Rust test suite shows none of these defects.
   new variant fails the build. Send every error that is not a generated boundary
   error, such as a Rust panic or version skew, to the engine-bug bucket.
 - **`cancel_job` never panics:** a panic in a non-throwing Swift call is an
-  uncatchable fatal error. Recover registry lock poison there, and in the worker
-  guard's `Drop`, with `lock().unwrap_or_else(PoisonError::into_inner)`. Map
+  uncatchable fatal error. Use one atomic store on the handle. In the worker
+  guard's `Drop`, recover registry lock poison with `lock().unwrap_or_else(PoisonError::into_inner)`. Map
   poison to a typed error on throwing paths such as `reserve_job`.
 - **One cancel path per bridge.** Only `awaitClose` (Kotlin) and
   `onTermination` (Swift) call `cancelJob`, so a dropped stream still stops the
   worker.
-- **A fresh caller-supplied `job_id` per invocation:** a reused id lets a late
-  cancel kill the next job.
+- **A fresh caller-supplied `job_id` per invocation:** it identifies the reservation the worker registers.
 - **A cancel after completion is a no-op** that keeps the finished output.
 - **Progress never changes output.** A slow or absent progress consumer must not
   change what gets written.
@@ -64,7 +63,7 @@ neither wrapper.
 
 | Claim | Check |
 | --- | --- |
-| Pre-cancel, unknown-id no-op, bounded reservations, poison recovery | Rust unit tests on the registry, for example `cargo test -p <ffi-crate> registry`, including a poisoned lock. |
+| Pre-cancel, stale-handle isolation, bounded reservations, poison recovery | Rust unit tests on the registry, for example `cargo test -p <ffi-crate> registry`, including a poisoned lock. |
 | Kind parity | A contract test: each `code()` has one boundary variant and one bucket. |
 | Determinism | A golden test: identical output bytes with a no-op and a recording listener. |
 | Cancel latency and cleanup | A stress-looped test that cancels mid-stage, expects `Cancelled` within the budget, and finds no partial output. |
@@ -192,7 +191,7 @@ pub struct ProgressEvent {
 
 Read [`references/platform-bridges.md`](references/platform-bridges.md) when you write or review the Kotlin or Swift wrapper. Kotlin uses
 `callbackFlow` with `buffer(Channel.CONFLATED)` and ends with
-`awaitClose { engine.cancelJob(jobId) }`; Swift passes
+`awaitClose { cancellation.cancelJob() }`; Swift passes
 `bufferingPolicy: .bufferingNewest(1)` and runs the blocking engine call on a
 dedicated `Thread`. Both reserve the job before the worker starts, and neither
 runs an engine call on the main thread.
@@ -201,16 +200,14 @@ runs an engine call on the main thread.
 
 Cancellation is **cooperative**.
 
-- One `AtomicBool` cancel flag per job lives behind the `job_id`. The engine
+- The reservation returns a handle to one `AtomicBool` per job. The engine
   checks it at every stage boundary and inside per-chunk loops, then returns
   `Cancelled` promptly. Store it with `Release` and load it with `Acquire`; use
   `Relaxed` only with a comment that the flag publishes no other data.
-- `cancel_job(job_id)` is **idempotent and non-blocking**: it sets the flag and
-  returns, never joins the worker. Cancelling an unknown or finished job is a
-  no-op success.
+- `cancel_job()` on the handle sets the flag without a registry lookup, a lock,
+  or a worker join. Repeat calls and calls on a finished handle are harmless.
 - Support **pre-cancel** through a bounded reservation of the caller-supplied
-  `job_id`, made before you expose cancellation or launch the worker. A cancel
-  for an unreserved id adds no map entry. Reject empty, oversized, and duplicate
+  `job_id`, made before you expose cancellation or launch the worker. Only a successful reservation issues a handle. Reject empty, oversized, and duplicate
   ids, and reservations above the active-job limit. Reap a reservation that does
   not start within a short TTL; never expire a running job.
 - **Latency budget.** Observe a cancel within one stage or a bounded number of

@@ -21,7 +21,7 @@ Terminology is the same as in `SKILL.md`:
 - `EngineError`: the flat UniFFI boundary error.
 - `ProgressListener` / `ProgressEvent` / `ProgressStage`: the progress foreign
   trait and its payload.
-- `reserve_job(job_id)` and `cancel_job(job_id)`: the bounded reservation and
+- `reserve_job(job_id)` and the returned handle's `cancel_job()`: the bounded reservation and
   the idempotent, non-blocking cancel entry point.
 
 ## Pipeline
@@ -31,7 +31,7 @@ core error crate  ──>  FFI crate (UniFFI)                ──>  Kotlin eng
   CoreError              EngineError (flat_error)              (callbackFlow)
   CoreErrorKind          ProgressEvent / ProgressStage
                          ProgressListener (foreign trait)  ──>  Swift engine client    ──> AsyncThrowingStream
-                         Engine::reserve_job / cancel_job       (actor, worker Thread)
+                         Engine::reserve_job / JobCancellation::cancel_job       (actor, worker Thread)
 ```
 
 ---
@@ -45,8 +45,8 @@ the caller-supplied `job_id` synchronously before the host can cancel it. Bound
 the reservation count so abandoned or hostile ids cannot grow the map without
 limit.
 
-The block is a runnable model. Its `main` proves pre-cancel, the unknown-id
-no-op, duplicate rejection, launch-failure release, and poison recovery on the
+The block is a runnable model. Its `main` proves pre-cancel under a held lock, stale-handle isolation,
+duplicate rejection, launch-failure release, and poison recovery on the
 non-throwing paths.
 
 ```rust,run
@@ -59,8 +59,20 @@ const MAX_ACTIVE_JOBS: usize = 64;
 const MAX_JOB_ID_BYTES: usize = 128;
 const RESERVATION_TTL: Duration = Duration::from_secs(30);
 
+// Export this object with UniFFI. The worker shares the same allocation.
+#[derive(Default)]
+pub struct JobCancellation {
+    flag: AtomicBool,
+}
+
+impl JobCancellation {
+    pub fn cancel_job(&self) {
+        self.flag.store(true, Ordering::Release);
+    }
+}
+
 struct JobEntry {
-    flag: Arc<AtomicBool>,
+    cancellation: Arc<JobCancellation>,
     reserved_at: Instant,
     running: bool,
 }
@@ -72,7 +84,7 @@ pub struct JobRegistry {
 
 impl JobRegistry {
     /// Throwing path. Runs before the worker launches and before cancel is visible.
-    pub fn reserve(&self, job_id: &str) -> Result<(), &'static str> {
+    pub fn reserve(&self, job_id: &str) -> Result<Arc<JobCancellation>, &'static str> {
         if job_id.is_empty() || job_id.len() > MAX_JOB_ID_BYTES {
             return Err("invalid job id size");
         }
@@ -84,16 +96,17 @@ impl JobRegistry {
         if entries.len() >= MAX_ACTIVE_JOBS {
             return Err("too many active jobs");
         }
+        let cancellation = Arc::new(JobCancellation::default());
         entries.insert(job_id.to_owned(), JobEntry {
-            flag: Arc::new(AtomicBool::new(false)),
+            cancellation: Arc::clone(&cancellation),
             reserved_at: Instant::now(),
             running: false,
         });
-        Ok(())
+        Ok(cancellation)
     }
 
     /// Throwing path. The worker calls it at start and picks up a pre-cancel.
-    pub fn register(&self, job_id: &str) -> Result<Arc<AtomicBool>, &'static str> {
+    pub fn register(&self, job_id: &str) -> Result<Arc<JobCancellation>, &'static str> {
         let mut entries = self.entries.lock().map_err(|_| "job registry poisoned")?;
         Self::reap_expired(&mut entries);
         let entry = entries.get_mut(job_id).ok_or("job id not reserved")?;
@@ -101,18 +114,7 @@ impl JobRegistry {
             return Err("job already running");
         }
         entry.running = true;
-        Ok(Arc::clone(&entry.flag))
-    }
-
-    /// Non-throwing export. Idempotent, non-blocking, and panic-free.
-    pub fn cancel(&self, job_id: &str) {
-        let mut entries = self.lock_recovered();
-        Self::reap_expired(&mut entries);
-        if let Some(entry) = entries.get(job_id) {
-            // Release pairs with the worker's Acquire load, so writes made
-            // before cancel are visible once the worker sees the flag.
-            entry.flag.store(true, Ordering::Release);
-        }
+        Ok(Arc::clone(&entry.cancellation))
     }
 
     /// Non-throwing. Runs on launch failure, on every worker exit, and in `Drop`.
@@ -135,13 +137,14 @@ impl JobRegistry {
 pub struct LaunchReservation<'a> {
     registry: &'a JobRegistry,
     job_id: String,
+    pub cancellation: Arc<JobCancellation>,
     committed: bool,
 }
 
 impl<'a> LaunchReservation<'a> {
     pub fn new(registry: &'a JobRegistry, job_id: &str) -> Result<Self, &'static str> {
-        registry.reserve(job_id)?;
-        Ok(Self { registry, job_id: job_id.to_owned(), committed: false })
+        let cancellation = registry.reserve(job_id)?;
+        Ok(Self { registry, job_id: job_id.to_owned(), cancellation, committed: false })
     }
 
     /// Call only after the worker launch succeeds.
@@ -162,24 +165,31 @@ fn main() {
     let registry = JobRegistry::default();
 
     // Pre-cancel: a cancel between reserve and register reaches the worker.
-    registry.reserve("job-1").unwrap();
-    registry.cancel("job-1");
-    let flag = registry.register("job-1").unwrap();
-    assert!(flag.load(Ordering::Acquire));
+    let handle = registry.reserve("job-1").unwrap();
+    {
+        let _held = registry.entries.lock().unwrap();
+        handle.cancel_job();
+    }
+    let worker = registry.register("job-1").unwrap();
+    assert!(worker.flag.load(Ordering::Acquire));
 
     // Only the first worker may acquire a reservation. It still receives cancellation.
-    registry.reserve("active").unwrap();
+    let active = registry.reserve("active").unwrap();
     let first_worker = registry.register("active").unwrap();
     assert!(matches!(registry.register("active"), Err("job already running")));
-    assert!(!first_worker.load(Ordering::Acquire));
-    registry.cancel("active");
-    assert!(first_worker.load(Ordering::Acquire));
+    assert!(!first_worker.flag.load(Ordering::Acquire));
+    active.cancel_job();
+    assert!(first_worker.flag.load(Ordering::Acquire));
     registry.release("active");
 
-    // Unknown ids never allocate; duplicates and oversized ids are rejected.
-    registry.cancel("never-reserved");
+    // A stale handle only signals its own allocation, even after ID reuse.
+    let replacement = registry.reserve("active").unwrap();
+    active.cancel_job();
+    assert!(!replacement.flag.load(Ordering::Acquire));
+    registry.release("active");
+    assert!(registry.register("never-reserved").is_err());
     assert_eq!(registry.lock_recovered().len(), 1);
-    assert_eq!(registry.reserve("job-1"), Err("duplicate job id"));
+    assert!(matches!(registry.reserve("job-1"), Err("duplicate job id")));
     assert!(registry.reserve(&"x".repeat(MAX_JOB_ID_BYTES + 1)).is_err());
 
     // A failed launch drops the guard and releases the entry.
@@ -197,9 +207,9 @@ fn main() {
         .join()
     });
     assert!(registry.entries.is_poisoned());
-    registry.cancel("job-1");
+    handle.cancel_job();
     registry.release("job-1");
-    assert_eq!(registry.reserve("job-4"), Err("job registry poisoned"));
+    assert!(matches!(registry.reserve("job-4"), Err("job registry poisoned")));
 }
 ```
 
@@ -207,7 +217,8 @@ Points that matter:
 
 - `reserve` runs before the worker is launched. A later `cancel` sets the
   reserved flag, and `register` picks it up when the worker starts.
-- `cancel` uses `get`, not `entry`. An unknown or finished id never allocates.
+- Export the returned `Arc<JobCancellation>` as a UniFFI object. Its `cancel_job()`
+  method only stores to the atomic. A stale handle cannot reach a different job.
 - Limit the encoded id size as well as the entry count. The two limits bound
   both key bytes and per-entry overhead.
 - Use `LaunchReservation` when Rust launches the worker. A failed launch drops
@@ -220,13 +231,12 @@ Points that matter:
   release the first worker's reservation. Use `Drop` so a
   `?` early return cannot skip it.
 - Reap reservations that never reach `register` after a short startup TTL.
-  Reap on every registry operation so abandoned reservations cannot exhaust
+  Reap on reserve and register so abandoned reservations cannot exhaust
   availability. Never expire a running job.
 - Hold the mutex only for the map operation. Never hold it across engine work
   or a foreign callback.
-- Poison policy: throwing paths map poison to a typed error; `cancel` and
-  `release` recover the guard with `PoisonError::into_inner`. A
-  `lock().expect(...)` in `cancel_job` is a fatal Swift error, not an exception.
+- Throwing paths map poison to a typed error. `release` recovers the guard with
+  `PoisonError::into_inner`. Cancellation does not access the registry.
   Poison is sticky: every later `reserve` and `register` fails until the process
   restarts. That is the intended fail-closed behavior.
 
@@ -279,6 +289,7 @@ fn candidate(parent: &Path) -> PathBuf {
 struct PartialOutput {
     path: PathBuf,
     file: Option<File>,
+    pub cancellation: Arc<JobCancellation>,
     committed: bool,
 }
 
@@ -440,7 +451,7 @@ platform cancellation error, so map `EngineError::Cancelled` yourself.
 
 ```kotlin
 fun export(request: ExportRequest): Flow<ExportProgress> = callbackFlow {
-    try {
+    val cancellation = try {
         engine.reserveJob(request.jobId)             // bounded; before cancel is visible
     } catch (e: EngineException) {
         throw e.toDomain()                           // no generated type escapes
@@ -460,7 +471,7 @@ fun export(request: ExportRequest): Flow<ExportProgress> = callbackFlow {
             close(DomainError.EngineBug("internal"))
         }
     }
-    awaitClose { engine.cancelJob(request.jobId) }   // the only cancel path
+    awaitClose { cancellation.cancelJob() }   // the only cancel path
 }.buffer(Channel.CONFLATED)
 ```
 
@@ -574,14 +585,15 @@ actor EngineClient {
     ) -> AsyncThrowingStream<ExportProgress, Error> {
         let ffi = self.ffi                           // a Sendable local for the closures
         return AsyncThrowingStream(ExportProgress.self, bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let cancellation: JobCancellation
             do {
-                try ffi.reserveJob(jobId: request.jobId)
+                cancellation = try ffi.reserveJob(jobId: request.jobId)
             } catch {
                 continuation.finish(throwing: EngineClient.map(error))
                 return
             }
             continuation.onTermination = { _ in
-                ffi.cancelJob(jobId: request.jobId)  // also runs after finish; idempotent
+                cancellation.cancelJob()  // also runs after finish; idempotent
             }
             let listener = ProgressListenerImpl { event in
                 continuation.yield(event.toDomain())
@@ -618,10 +630,7 @@ Putting `cancelJob` in `onTermination` means:
 - there is exactly one cancel call site to review;
 - a consumer that walks away from the stream still cancels the engine;
 - `cancelJob` also runs on the completion path, which is harmless because it
-  is idempotent and tolerates a finished id.
-
-That last point is why the "unknown or finished id is a no-op success" rule in
-`SKILL.md` is not optional: this bridge depends on it.
+  is idempotent and the handle refers only to its original job.
 
 Assign `onTermination` before the worker starts. The stream calls the handler
 once, on the first of `finish()`, `finish(throwing:)`, consumer cancellation,
@@ -706,9 +715,9 @@ single-protocol test suite misses.
 | Slow consumer | Consumer sleeps between events, on Kotlin and on Swift. | Job completes in the same wall time as the happy path within tolerance, and consumer-side memory stays flat. Dropped progress events are acceptable; a stalled engine is not. |
 | Explicit cancel mid-job | Cancel during a long stage. | `Cancelled` within the stated latency budget; no partial output on disk; no error dialog path taken. |
 | Pre-cancel | Reserve the id, then call `cancel_job` before the worker starts. | Job aborts at the first checkpoint and never does real work. |
-| Cancel after completion | Cancel an id that already finished. | No-op success. Finished output still present and intact. |
-| Double cancel | Cancel the same id twice. | Second call is a no-op success. |
-| Unknown id cancel | Cancel many ids that were never reserved. | No-op success, no error, and no map growth. |
+| Cancel after completion | Signal the handle after its job finishes. | No-op success. Finished output still present and intact. |
+| Double cancel | Signal the same handle twice. | Second call is a no-op success. |
+| Stale handle | Release a job, reserve again, and cancel the old handle. | Only the old flag changes. |
 | Reservation limits | Reserve an oversized id and more than the active-job limit. | Both fail and total key bytes and entry count stay bounded. |
 | Launch failure | Reserve an id, then fail before the worker starts. | Rust launch: the launch guard removes the entry immediately. Host launch that never starts: the entry is reaped after the TTL. |
 | Abandoned reservation | Reserve without register or release, advance past the TTL, then reserve again. | The stale entry is reaped and capacity becomes available. |

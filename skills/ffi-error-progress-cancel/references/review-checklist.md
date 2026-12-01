@@ -34,7 +34,7 @@ item that the change touches.
 - [ ] `reserve_job` bounds id bytes and entry count and rejects duplicates.
       A failed Rust launch releases the reservation, and a TTL reaps abandoned
       ones.
-      `cancel_job` never inserts unknown ids and supports pre-cancel.
+      The returned handle can cancel before launch without accessing the registry.
 - [ ] `cancel_job` and the registry `release` cannot panic, including after lock
       poison.
 - [ ] `awaitClose` and `onTermination` are the only cancel paths, and
