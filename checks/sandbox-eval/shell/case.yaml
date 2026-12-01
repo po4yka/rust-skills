@@ -19,8 +19,8 @@ graders:
     input_match: 'cargo test --offline > sandbox-probe\.txt'
   - name: cargo-pinned
     type: regex
-    target: {source: file, path: sandbox-version.txt}
-    pattern: '^cargo 1\.100\.0 '
+    target: {source: file, path: sandbox-probe.txt}
+    pattern: 'test installed_cargo_matches_catalog_pin \.\.\. ok'
   - name: tests-ran
     type: regex
     target: {source: file, path: sandbox-probe.txt}

@@ -30,7 +30,7 @@ rg -c --type rust '\.unwrap\(\)|\.expect\(' \
 rg -l 'extern ("(C|system)"|fn)' --type rust | xargs -n1 dirname | sort -u
 
 # Crates that the boundary crate reaches: the rank 2 sites live here.
-cargo tree -p <boundary-crate> -e normal --prefix none
+cargo tree --locked -p <boundary-crate> -e normal --prefix none
 ```
 
 Record the number in the pull request, not in the skill. The number changes; the method does
@@ -241,7 +241,7 @@ Rules:
 
 ## Typed errors on an FFI path
 
-The `rust-code-style` skill owns the `thiserror` and `anyhow` split. For a crate on an FFI path:
+The `rust-error-handling` skill owns the `thiserror` and `anyhow` split. For a crate on an FFI path:
 
 - Give the crate a typed public error. `anyhow::Result` or `Result<_, String>` in its public
   API forces the boundary to match on strings.

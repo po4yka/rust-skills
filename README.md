@@ -408,7 +408,7 @@ flowchart LR
 
 ## Catalog
 
-Fifty skills in seven groups. Deep material sits in `references/*.md` next to the skill that
+The catalog has seven groups. Deep material sits in `references/*.md` next to the skill that
 owns it.
 
 <details open>
@@ -437,7 +437,7 @@ owns it.
 | Skill | What it covers |
 | --- | --- |
 | [rust-discipline](skills/rust-discipline/SKILL.md) | API shape review: pub signatures, trait bounds, blanket and sealed impls, newtypes, `Drop` guards, and SemVer hazards; method lookup, autoderef, UFCS, and coherence (E0034, E0119, E0117). |
-| [rust-code-style](skills/rust-code-style/SKILL.md) | Module file layout, `lib.rs` re-export policy, visibility levels, item order, import groups, the `thiserror` versus `anyhow` choice, and rustdoc `# Errors` and `# Panics` sections. |
+| [rust-code-style](skills/rust-code-style/SKILL.md) | Module file layout, `lib.rs` re-export policy, visibility levels, item order, import groups, and rustdoc `# Errors` and `# Panics` sections. |
 | [rust-crate-architecture](skills/rust-crate-architecture/SKILL.md) | Workspace layering, dependency direction rules, the crate-versus-module decision, and crate split, merge, and delete procedures. |
 | [rust-lints](skills/rust-lints/SKILL.md) | `workspace.lints`, `clippy.toml`, and `rustfmt.toml` policy, rustc, clippy, and rustdoc lint levels, safe lint tightening, suppression justification, and red-gate triage. |
 | [rust-cli](skills/rust-cli/SKILL.md) | Stable command-line contracts for arguments, stdout and stderr, exit status, configuration precedence, signals, terminal behavior, atomic file output, and packaged shell completions. |
@@ -575,6 +575,7 @@ scripts/test_*.py             # tests for the catalog rules and the drift report
 tests/routing-cases.md        # phrase -> skill, checked against every description
 evals/routing/                # prompts, negative cases, and the runner for routing accuracy
 evals/plugin/                 # one plugin-eval case per bundle
+evals/outcome/                # tasks with fixture crates and graded outcomes
 .github/workflows/            # CI, skills-CLI and client compatibility, drift reports, plugin eval
 checks/check.sh               # one command that runs every CI gate
 checks/rust-toolchain.toml    # the pinned toolchain and compile target
@@ -626,10 +627,9 @@ invocations, and failure triage that a codebase learns the hard way.
   2% of the model's context window and lets `skills.max_context_tokens` in `config.toml` raise it
   to 10,000 tokens.
 - After context compaction, Claude Code re-injects an invoked skill body with at most 5,000
-  tokens per skill. Most bodies are larger, so the tail of a long skill can drop out of a long
-  session. Each body keeps its triage tables and verifier commands first for this reason, and
-  the validator holds every body at or below its current size until it reaches 4,800 estimated
-  tokens.
+  tokens per skill. The catalog validator caps each body at 4,800 estimated tokens and warns
+  above 4,500. Its character-based estimate can differ from a client’s token count. Each body
+  puts its triage tables and verifier commands first.
 - A few thresholds are defaults rather than measured limits, for example the Android `.so`
   size-growth budget and the minimum age of a new crate in supply-chain vetting. The skills say
   so at the point of use.

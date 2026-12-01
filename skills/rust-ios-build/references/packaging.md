@@ -14,12 +14,16 @@ Contents:
 ## Produce the static libraries
 
 Keep the normal Rust library type for development. Select `staticlib` in the
-packaging command when other consumers still need an `rlib`:
+packaging command when other consumers still need an `rlib`. In the library crate manifest:
 
 ```toml
 [lib]
 crate-type = ["lib"]
+```
 
+Define the profile in the workspace root manifest:
+
+```toml
 [profile.ios-release]
 inherits = "release"
 panic = "unwind"            # catch_unwind at the C ABI needs it; rust-panic-safety owns the rule
@@ -57,7 +61,7 @@ requires it.
 
 The paths below assume the default target directory. When `CARGO_TARGET_DIR`
 or `build.target-dir` is set, read `target_directory` from
-`cargo metadata --format-version 1 --no-deps`. Otherwise an old archive under
+`cargo metadata --locked --format-version 1 --no-deps`. Otherwise an old archive under
 `target/` can enter the package.
 
 A staticlib does not carry the system libraries and frameworks that its

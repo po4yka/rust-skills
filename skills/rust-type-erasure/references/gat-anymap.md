@@ -396,14 +396,16 @@ The user crate cannot register a foreign type:
 
 ```rust,ignore
 use std::borrow::Cow;
-use map_lib::{AnyMap, Element, Owner};
+use map_lib::{Element, Owner};
 
+struct MyCowTag;
+impl Owner for MyCowTag { type Element<'a> = Cow<'a, str>; }
 impl<'a> Element<'a> for Cow<'a, str> { type Owner = MyCowTag; }
 ```
 
 ```text
 error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
-4 | impl<'a> Element<'a> for Cow<'a, str> { type Owner = MyCowTag; }
+6 | impl<'a> Element<'a> for Cow<'a, str> { type Owner = MyCowTag; }
   | ^^^^^^^^^^^^^^^^^^^^^^^^^------------
   |                          `Cow` is not defined in the current crate
 ```
@@ -412,7 +414,9 @@ The newtype workaround compiles in the user crate, and the assertion holds. The 
 nothing:
 
 ```rust,ignore
-// user crate
+use std::borrow::Cow;
+use map_lib::{AnyMap, Element, Owner};
+
 pub struct MyCow<'a>(pub Cow<'a, str>);
 pub struct MyCowTag;
 

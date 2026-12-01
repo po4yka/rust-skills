@@ -40,8 +40,8 @@ rust-performance/references/build-configuration.md :: 6. The global allocator ::
 rust-performance/references/build-configuration.md :: 6. The global allocator :: fdccfca9
 
 # Two crates (a library and its user) across a crate boundary.
-rust-type-erasure/references/gat-anymap.md :: Shipping it as a library :: dbcc692a
-rust-type-erasure/references/gat-anymap.md :: Shipping it as a library :: 1188445a
+rust-type-erasure/references/gat-anymap.md :: Shipping it as a library :: 8c0aa178
+rust-type-erasure/references/gat-anymap.md :: Shipping it as a library :: bca1c2d4
 
 # A probe template whose `C` and `S` the reader replaces with real types.
 rust-variance/SKILL.md :: Settle it with a probe :: 10882a48

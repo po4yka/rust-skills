@@ -75,6 +75,17 @@ class Lint(unittest.TestCase):
     def lint(self, cases=CASES):
         return check.lint(cases, BUNDLES, SKILLS, root=self.root)
 
+    def test_plugin_case_needs_its_bundle_owner_and_verifier(self):
+        for name in CASES["cases"]:
+            (self.root / name / "graders/tests.md").rename(self.root / name / "graders/cites-verifier.md")
+        self.assertEqual(check.lint_plugin(self.root, BUNDLES), [])
+        (self.root / "test-one/case.yaml").unlink()
+        (self.root / "lang-one/graders/cites-verifier.md").unlink()
+        self.edit_yaml("rust-a", "rust-b", case="lang-one")
+        errors = "\n".join(check.lint_plugin(self.root, BUNDLES))
+        for problem in ("no trigger case", "skill-fired", "missing verifier"):
+            self.assertIn(problem, errors)
+
     def test_a_complete_suite_passes(self):
         self.assertEqual(self.lint(), [])
 

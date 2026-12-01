@@ -238,6 +238,8 @@ async fn serve(
     let mut shutdown = std::pin::pin!(shutdown);
     loop {
         tokio::select! {
+            biased;
+            () = &mut shutdown => break,
             accepted = listener.accept() => {
                 let Ok((stream, _peer)) = accepted else {
                     // EMFILE and similar errors repeat at once; do not spin.
@@ -269,7 +271,6 @@ async fn serve(
                     }
                 });
             }
-            () = &mut shutdown => break,
         }
     }
     drop(listener);

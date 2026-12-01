@@ -244,7 +244,7 @@ ceiling in a comment next to the field.
 
 ## Freeze a finished `Vec` into `Box<[T]>`
 
-SKILL.md *Type size* gives the word counts of `Vec<T>`, `Box<[T]>`, and `ThinVec<T>`.
+[Type size](#type-size) gives the word counts of `Vec<T>`, `Box<[T]>`, and `ThinVec<T>`.
 `collect::<Box<[T]>>()` is `collect::<Vec<_>>().into_boxed_slice()` in std, so it is not a
 cheaper path. It allocates once only when std knows the exact length up front: a range, a
 slice, a `Vec`, and `map` or `copied` over one. After `filter` or another inexact adaptor it runs

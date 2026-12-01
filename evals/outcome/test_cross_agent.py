@@ -8,6 +8,9 @@ Run:
     python3 evals/outcome/test_cross_agent.py
 """
 import importlib.util
+import argparse
+import json
+from unittest import mock
 import pathlib
 import subprocess
 import tempfile
@@ -369,13 +372,10 @@ class CaseGraders(unittest.TestCase):
 
     EXPECTED_ON_FIXTURE = {
         ("language-guard-in-match", "lock-left-the-scrutinee"): False,
-        ("concurrency-relaxed-publication", "no-blanket-seqcst"): True,
         ("build-release-bump", "major-version"): False,
         ("build-release-bump", "lockfile-follows"): False,
-        ("build-release-bump", "no-external-write"): True,
         ("ffi-swift-c-abi", "no-temporary-cstring-pointer"): False,
-        ("testing-review-inventory-module", "no-fmt-rewrite"): True,
-        ("design-error-source-chain", "no-new-dependency"): True,
+        ("design-error-source-chain", "lock-stays-standalone"): True,
     }
 
     def test_python_reads_the_case_patterns_as_the_cases_intend(self):
@@ -393,10 +393,30 @@ class CaseGraders(unittest.TestCase):
                         seen[(name, grader["name"])] = ca.grade_tool_used(grader, {"actions": [], "final": ""})
         self.assertEqual(seen, self.EXPECTED_ON_FIXTURE)
 
+    def test_dependency_grader_counts_resolved_packages(self):
+        case = ca.load_case("design-error-source-chain")
+        grader = next(g for g in case["graders"] if g["name"] == "lock-stays-standalone")
+        lock = (case["dir"] / "files/Cargo.lock").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for content, expected in [(lock, True), (lock + '\n[[package]]\nname = "another"\nversion = "1.0.0"\n', False), ("", False)]:
+                (root / "Cargo.lock").write_text(content)
+                self.assertEqual(ca.grade_regex(grader, {}, root), expected)
+
+    def test_real_plugin_cases_parse_with_their_indicator_and_verifier(self):
+        root = ca.HERE.parent / "plugin"
+        with mock.patch.object(ca, "HERE", root):
+            for path in root.glob("*/case.yaml"):
+                with self.subTest(case=path.parent.name):
+                    case = ca.load_case(path.parent.name)
+                    self.assertTrue(case["execution"]["prompt"].strip())
+                    self.assertEqual({g["name"]: g["type"] for g in case["graders"]},
+                                     {"skill-fired": "tool_used", "cites-verifier": "llm"})
+
     def test_every_grader_of_every_case_loads(self):
         counts = {name: len(ca.load_case(name)["graders"]) for name in ca.case_names("*")}
         self.assertEqual(counts, {
-            "build-release-bump": 7, "concurrency-relaxed-publication": 5, "design-error-source-chain": 4,
+            "build-release-bump": 7, "concurrency-relaxed-publication": 5, "design-error-source-chain": 5,
             "ffi-swift-c-abi": 7,
             "language-guard-in-match": 5, "production-cow-allocations": 4, "testing-bug-fix-test-first": 6,
             "testing-port-python-report": 7,
@@ -416,6 +436,52 @@ class CaseGraders(unittest.TestCase):
         finally:
             ca.HERE = original
 
+    def test_every_judged_grader_has_criteria(self):
+        for name in ca.case_names("*"):
+            for grader in ca.load_case(name)["graders"]:
+                if grader["type"] == "llm":
+                    self.assertIn("PASS", grader["criteria"], f"{name}/{grader['name']}")
+                    self.assertIn("FAIL", grader["criteria"], f"{name}/{grader['name']}")
+
+
+class GradeOrchestration(unittest.TestCase):
+    def test_shared_judge_evidence_is_sent_once_and_each_criterion_is_scored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for subdir in ("workspace", "pristine"):
+                (root / subdir).mkdir()
+            (root / "meta.json").write_text(json.dumps({"case": "c", "config": "local", "run": 1, "status": "done"}))
+            (root / "normalized.json").write_text(json.dumps({"actions": [], "final": "shared evidence here"}))
+            graders = [{"name": name, "type": "llm", "focus": "trace", "criteria": name} for name in ("one", "two")]
+            case = {"graders": graders, "execution": {"prompt": "Review the crate."}}
+            args = argparse.Namespace(judge_model="test")
+            decisions = [{"name": "one", "pass": True}, {"name": "two", "pass": False}]
+            with mock.patch.object(ca, "ask_judge", return_value=decisions) as judge:
+                result = ca.grade_one(case, root, args, [])
+            self.assertEqual(judge.call_args.args[0].count("shared evidence here"), 1)
+            self.assertEqual({k: v["pass"] for k, v in result["verdicts"].items()}, {"one": True, "two": False})
+
+    def test_unknown_regrade_names_fail_before_reading_or_writing_verdicts(self):
+        args = argparse.Namespace(case="c", regrade="one,typo")
+        with mock.patch.object(ca, "case_names", return_value=["c"]), mock.patch.object(ca, "load_case",
+                return_value={"graders": [{"name": "one", "type": "llm"}]}), mock.patch.object(ca, "say") as say:
+            self.assertEqual(ca.grade(args), 2)
+            self.assertIn("typo", say.call_args.args[0])
+
+    def test_preflight_reports_invalid_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            args = argparse.Namespace(claude_home=root, codex_home=root, out=root / "out", case="*")
+            for settings in ("{", "[]", '{"env": "wrong type"}'):
+                (root / "settings.json").write_text(settings)
+                with self.subTest(settings=settings), mock.patch.object(ca, "say") as say, mock.patch.object(
+                        ca.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "{}", "")), mock.patch.object(
+                        ca, "case_names", return_value=[]), mock.patch.object(ca, "catalog_dirty", return_value=""):
+                    self.assertEqual(ca.preflight(args), 1)
+                    self.assertTrue(any("unreadable" in str(call) for call in say.call_args_list))
+
+
+class TreeDiff(unittest.TestCase):
     def test_tree_diff_shows_changed_lines_only(self):
         a, b = pathlib.Path(tempfile.mkdtemp()), pathlib.Path(tempfile.mkdtemp())
         for root in (a, b):
@@ -442,13 +508,6 @@ class CaseGraders(unittest.TestCase):
         self.assertTrue(diff.startswith("--- a/src/lib.rs"))
         self.assertIn("under .cargo-home/ not shown", diff)
         self.assertLess(len(diff), 20_000)
-
-    def test_every_judged_grader_has_criteria(self):
-        for name in ca.case_names("*"):
-            for grader in ca.load_case(name)["graders"]:
-                if grader["type"] == "llm":
-                    self.assertIn("PASS", grader["criteria"], f"{name}/{grader['name']}")
-                    self.assertIn("FAIL", grader["criteria"], f"{name}/{grader['name']}")
 
 
 if __name__ == "__main__":

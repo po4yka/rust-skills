@@ -14,7 +14,7 @@ Contents: toolchain environment; API level; Gradle task; NDK upgrades; targets a
 
 Call cargo directly and give it the NDK driver through `CARGO_TARGET_<TRIPLE>_LINKER`. A wrapper
 such as `cargo-ndk` is optional. C build scripts read `CC_<triple>`, `CXX_<triple>`, and
-`AR_<triple>`; the `cargo-workflows` skill has that set.
+`AR_<triple>`; the `rust-cross-compilation` skill describes their precedence.
 
 ## API level
 

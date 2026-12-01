@@ -15,6 +15,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -69,7 +70,15 @@ class TestExcuses(unittest.TestCase):
         self.assertIn("ex", suspects)
 
     def test_required_external_crates_are_declared(self):
-        self.assertLessEqual(analyze.REQUIRED_EXTERNAL_CRATES, analyze.HARNESS_CRATES)
+        self.assertLessEqual({"criterion", "libfuzzer_sys", "nix", "rayon"}, analyze.HARNESS_CRATES)
+
+    def test_renamed_manifest_dependency_is_a_suspect(self):
+        self.assertTrue(analyze.is_dependency_failure(error("E0432", "unresolved import `jni021::missing`")))
+
+    def test_lockfile_excludes_bitmaps(self):
+        lock = tomllib.loads((analyze.HERE / "Cargo.lock").read_text())
+        self.assertNotIn("bitmaps", {package["name"] for package in lock["package"]},
+                         "Review RUSTSEC-2025-0167 before accepting this dependency update.")
 
     def test_libfuzzer_runtime_is_not_built_for_type_checking(self):
         dependency = analyze.HARNESS_DEPENDENCIES["libfuzzer-sys"]
@@ -226,6 +235,14 @@ class TestCoverage(unittest.TestCase):
         manifest = {"x": entry("run")}
         self.assertEqual(analyze.unbuilt(manifest, set()), ["x"])
 
+    def test_a_missing_build_shows_the_end_of_the_cargo_error_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "check.json"
+            path.with_suffix(".err").write_text("starting build\n" * 20 + "compiler failed\n")
+            with contextlib.redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
+                analyze.require_cargo_ran(str(path), False, set())
+            self.assertIn("compiler failed", output.getvalue())
+
     def run_passes(self, missing_in_test=False, missing_in_normal=False):
         """Exercise main with Cargo streams, including an expected compiler error."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -248,7 +265,7 @@ class TestCoverage(unittest.TestCase):
                 ]
                 (root / filename).write_text("\n".join(map(json.dumps, records)))
             output = io.StringIO()
-            argv = ["analyze.py", str(root / "normal.json"), "--test-pass", str(root / "test.json")]
+            argv = ["analyze.py", "--test-pass", str(root / "test.json"), str(root / "normal.json")]
             with patch.object(analyze, "HERE", root), patch("sys.argv", argv), contextlib.redirect_stdout(output):
                 result = analyze.main()
             return result, output.getvalue()

@@ -24,7 +24,7 @@ grep -rnE --include='*.rs' --exclude-dir=target \
   '#!\[(no_std|no_main)\]|entry|interrupt|exception|global_allocator|panic_handler' .
 grep -rnE --include='*.toml' --include='*.json' --include='*.x' --exclude-dir=target \
   'memory\.x|link\.x|runner|rustflags|build-std|panic[[:space:]]*=' .
-cargo tree --edges normal,build
+cargo tree --locked --edges normal,build
 rustc --print target-list | grep -E '<architecture>|thumb|riscv'
 ```
 

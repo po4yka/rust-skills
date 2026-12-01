@@ -135,7 +135,7 @@ on a module with another Rust name), and `src/pkg/__init__.py` re-exports from
 From the pyo3 0.30.1 guide, not run here. Build the `cdylib` with
 `PYO3_BUILD_EXTENSION_MODULE=1 cargo build --release`, then copy and rename the
 library: `libname.so` to `name.so` on Linux, `libname.dylib` to `name.so` on macOS,
-and `libname.dll` to `name.pyd` on Windows. Add the platform tag from
+and `name.dll` to `name.pyd` on Windows. Add the platform tag from
 `python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))'` to
 the file name for redistribution. PyPy ignores a module without the tag.
 

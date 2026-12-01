@@ -212,9 +212,9 @@ drops the payload without letting a panicking payload destructor escape.
 
 ```rust
 /// # Safety
-/// `pixel_ptr` must be non-null, aligned for 4 bytes, writable, exclusively owned
-/// by the caller for the duration of this call, and valid for `width * height * 4`
-/// bytes. `spec` must be a valid null-terminated UTF-8 string.
+/// `pixel_ptr` points to one allocation with room for `width * height * 4` bytes.
+/// The output may be uninitialized. Give Rust exclusive access during the call.
+/// `spec` is a separate, readable, null-terminated string that stays unchanged.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn render_into_buffer(
     pixel_ptr: *mut u8,
@@ -233,10 +233,11 @@ pub unsafe extern "C" fn render_into_buffer(
         return -1;
     }
     let result = std::panic::catch_unwind(|| {
-        // SAFETY: the caller guarantees `pixel_ptr` is valid for
-        // `pixel_len` bytes, writable, and not aliased. The checks above reject
-        // null pointers and arithmetic overflow.
-        let pixels = unsafe { std::slice::from_raw_parts_mut(pixel_ptr, pixel_len) };
+        // SAFETY: the checked extent fits one exclusive allocation.
+        // MaybeUninit<u8> permits unwritten bytes and has alignment one.
+        let pixels = unsafe {
+            std::slice::from_raw_parts_mut(pixel_ptr.cast::<std::mem::MaybeUninit<u8>>(), pixel_len)
+        };
         // SAFETY: the caller guarantees `spec` is a valid null-terminated C string.
         let spec = unsafe { std::ffi::CStr::from_ptr(spec) }
             .to_str()
@@ -254,7 +255,8 @@ pub unsafe extern "C" fn render_into_buffer(
 }
 ```
 
-Return a plain integer status. Do not return a `Result`, a `String`, or any type whose layout
+Have `render_pixels` write every output byte with `MaybeUninit::write` before it returns success.
+The caller can read the output only after success. Return a plain integer status. Do not return a `Result`, a `String`, or any type whose layout
 the foreign caller cannot rely on.
 
 ## A JNI method export
@@ -287,9 +289,12 @@ ownership invariants; only the non-null assertion applies.
 ## Wrapping a caller-owned buffer in a library object
 
 Some C and C++ libraries render into a buffer that the caller allocated. The wrapper object must
-not outlive the buffer, and nothing else may touch the buffer while the object exists. Encode
-both rules with a lifetime: the wrapper holds a `PhantomData<&'buf mut [u8]>`, so the borrow
-checker enforces them and the constructor stays a safe function.
+have exclusive use of the buffer whenever it accesses it. This borrowing wrapper requires
+a C library that accesses pixels only during calls through the private handle. It must never
+publish the handle or access the buffer from a background worker. Then `mem::forget(surface)`
+leaks an unreachable handle, and C cannot touch the pixels again. If C can access pixels
+independently, give the wrapper ownership of their allocation and require destruction to
+stop all access before that allocation is freed.
 
 Before you write this wrapper, read the signature of the binding crate's own wrap function. A
 safe binding often returns a borrowing type already. Calling a safe function inside `unsafe`
@@ -306,7 +311,8 @@ pub struct RawSurface {
 }
 
 unsafe extern "C" {
-    /// Renders into `pixels` without copying, until `surface_destroy`.
+    /// Returns a private handle. Accesses pixels only during calls on this handle.
+    /// Does not retain the pointer on failure or expose any other access path.
     fn surface_wrap(pixels: *mut u8, width: i32, height: i32, row_bytes: usize) -> *mut RawSurface;
     fn surface_destroy(surface: *mut RawSurface);
 }
@@ -327,8 +333,8 @@ impl<'buf> Surface<'buf> {
             return None;
         }
         // SAFETY: the checked calculations prove that `pixels` holds `height` rows of
-        // `row_bytes` bytes. The `'buf` borrow keeps the buffer alive and exclusive
-        // until `Drop` destroys the surface.
+        // `row_bytes` bytes. The borrow covers every call through the private handle.
+        // C cannot access the pixels independently, including if the handle leaks.
         let raw = unsafe { surface_wrap(pixels.as_mut_ptr(), width, height, row_bytes) };
         NonNull::new(raw).map(|raw| Surface { raw, _pixels: PhantomData })
     }
@@ -336,7 +342,7 @@ impl<'buf> Surface<'buf> {
 
 impl Drop for Surface<'_> {
     fn drop(&mut self) {
-        // SAFETY: `raw` came from `surface_wrap`, and `Drop` runs exactly once.
+        // SAFETY: this owner holds the only handle and the pixels are still borrowed.
         unsafe { surface_destroy(self.raw.as_ptr()) }
     }
 }

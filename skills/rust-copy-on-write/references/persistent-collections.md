@@ -7,7 +7,7 @@ Contents:
 
 - [A `Cow` version history is quadratic](#a-cow-version-history-is-quadratic)
 - [The cost table](#the-cost-table)
-- [The API shape decides the write cost](#the-api-shape-decides-the-write-cost)
+- [Write cost: the API shape and the crate](#write-cost-the-api-shape-and-the-crate)
 - [`rpds::Vector::new()` is not `Send`](#rpdsvectornew-is-not-send)
 - [Check the resolved dependency tree](#check-the-resolved-dependency-tree)
 - [Review checklist](#review-checklist)

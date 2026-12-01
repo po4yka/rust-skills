@@ -30,7 +30,7 @@ text names another version.
 `Vec::new_in` and `Box::new_in` can use an `Allocator` without replacing the
 process-wide allocator. Profile first; a custom allocator does not remove a
 collection's growth or clone costs. Check the package MSRV before adoption.
-The `rust-unsafe` skill, when installed, owns raw-part round trips with
+The `rust-allocators` skill, when installed, owns allocator-aware raw-part round trips with
 `Vec::into_raw_parts_with_allocator`; keep the allocator with the allocation.
 
 ## The `Vec` growth ladder

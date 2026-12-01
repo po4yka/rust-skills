@@ -178,7 +178,7 @@ Procedure that keeps the diff reviewable:
 1. **Cut along the module boundary that already exists.** If no module boundary
    matches the split, do the module refactor first, in its own commit.
 2. **Create the new crate** with the
-   [checklist in SKILL.md](../SKILL.md#creating-a-new-crate). The new crate goes
+   [new-crate checklist](new-crate.md). The new crate goes
    at the layer of the extracted code, which is usually lower than the original.
 3. **Move files unchanged.** Use `git mv` so the history follows. Do not rename,
    reformat, or fix anything while moving. A move commit with no content change
@@ -238,7 +238,7 @@ cargo metadata --locked --no-deps --format-version 1 \
 ```
 
 Without `jq`, pipe the same `cargo metadata` output through the `python3` filter
-in [Read the graph from cargo](../SKILL.md#read-the-graph-from-cargo), then
+under [Build the inventory](#1-build-the-inventory), then
 through `grep -- '-> <crate> '`.
 
 Then remove, in one commit: the directory, the `members` entry, the

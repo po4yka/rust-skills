@@ -35,12 +35,12 @@ dependency can load and still fail because one of its dependencies is absent.
 ## Symbol names
 
 Rust symbols use v0 mangling (`_R` prefix) by default since Rust 1.97, so a
-`_ZN` grep finds nothing. `#[no_mangle]` and `#[export_name]` symbols keep
+`_ZN` grep finds nothing. `#[unsafe(no_mangle)]` and `#[unsafe(export_name = "name")]` symbols keep
 their literal names. For a tool that predates v0, pipe its output through `rustfilt`.
 
 ## Exported symbols of a `cdylib`
 
 Do not use `-Wl,--version-script` to hide exports of a Rust `cdylib`. rustc
 passes its own version script, and an extra map did not remove a
-`#[no_mangle]` export (lld, Rust 1.99.1). Compare the defined dynamic symbols
+`#[unsafe(no_mangle)]` export (lld, Rust 1.99.1). Compare the defined dynamic symbols
 with an allowlist instead.

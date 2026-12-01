@@ -3,8 +3,7 @@
 
 The runner shows a model the catalog the way a client's skill listing does (each skill's name
 and description, nothing else) and asks, for a batch of prompts, which skill it would load first
-and second, or "none". It scores top-1 and top-2 accuracy on the positive set and the near-miss
-set, prints a Markdown table, and writes the raw answers to a JSON file.
+and second, or "none". It scores the positive, near-miss, and outside-catalog sets separately, prints a Markdown table, and writes the raw answers to a JSON file.
 
     python3 evals/routing/run.py --lint
     python3 evals/routing/run.py --dry-run
@@ -45,7 +44,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SKILLS = ROOT / "skills"
 PROMPTS = HERE / "prompts.jsonl"
-KEYS = {"positive", "near-miss"}
+KINDS = ("positive", "near-miss", "outside")
 FIELDS = {"id", "skill", "kind", "prompt", "expected", "accepted_alternates", "source"}
 ENV_KEYS = {"anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), "openai": ("OPENAI_API_KEY",)}
 CLI_PROVIDERS = ("claude-cli", "codex-cli")
@@ -116,8 +115,8 @@ def lint(rows: list[dict], descriptions: dict[str, str]) -> tuple[list[str], lis
         if row["id"] in seen:
             problems.append(f"{where}: duplicate id")
         seen.add(row["id"])
-        if row["kind"] not in KEYS:
-            problems.append(f"{where}: kind must be positive or near-miss")
+        if row["kind"] not in KINDS:
+            problems.append(f"{where}: unknown prompt kind")
         if row["skill"] not in descriptions:
             problems.append(f"{where}: skill {row['skill']!r} is not in skills/")
         for name in [row["expected"], *row["accepted_alternates"]]:
@@ -127,6 +126,8 @@ def lint(rows: list[dict], descriptions: dict[str, str]) -> tuple[list[str], lis
             problems.append(f"{where}: a positive expects its own skill")
         if row["kind"] == "near-miss" and row["expected"] == row["skill"]:
             problems.append(f"{where}: a near-miss expects a sibling or none")
+        if row["kind"] == "outside" and (row["expected"] != "none" or row["accepted_alternates"]):
+            problems.append(f"{where}: an outside prompt expects only none")
         text = row["prompt"].lower()
         for name in descriptions:
             if re.search(rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])", text):
@@ -178,6 +179,18 @@ def require_key(provider: str) -> None:
         )
 
 
+def read_batch(content: str | None) -> dict:
+    try:
+        result = json.loads(content or "")
+    except json.JSONDecodeError:
+        result = None
+    if isinstance(result, dict) and isinstance(result.get("answers"), list):
+        if all(isinstance(row, dict) and all(isinstance(row.get(k), str) for k in ("id", "first", "second"))
+               for row in result["answers"]):
+            return result
+    return {"failed": True, "answers": []}
+
+
 def ask_anthropic(model: str, effort: str | None, system: str, user: str, schema: dict) -> dict:
     try:
         import anthropic
@@ -193,13 +206,15 @@ def ask_anthropic(model: str, effort: str | None, system: str, user: str, schema
     }
     if effort:
         params["output_config"]["effort"] = effort
-    response = client.messages.create(**params)
+    try:
+        response = client.messages.create(**params)
+    except (anthropic.APIConnectionError, anthropic.InternalServerError, anthropic.RateLimitError):
+        return {"failed": True, "answers": []}
     if response.stop_reason == "refusal":
         return {"refused": True, "answers": []}
     if response.stop_reason == "max_tokens":
         return {"truncated": True, "answers": []}
-    text = next(block.text for block in response.content if block.type == "text")
-    return json.loads(text)
+    return read_batch(next((block.text for block in response.content if block.type == "text"), None))
 
 
 def ask_openai(model: str, effort: str | None, system: str, user: str, schema: dict) -> dict:
@@ -218,11 +233,19 @@ def ask_openai(model: str, effort: str | None, system: str, user: str, schema: d
     }
     if effort:
         params["reasoning_effort"] = effort
-    response = client.chat.completions.create(**params)
-    message = response.choices[0].message
+    try:
+        response = client.chat.completions.create(**params)
+    except (openai.APIConnectionError, openai.InternalServerError, openai.RateLimitError):
+        return {"failed": True, "answers": []}
+    if not response.choices:
+        return {"failed": True, "answers": []}
+    choice = response.choices[0]
+    if choice.finish_reason == "length":
+        return {"truncated": True, "answers": []}
+    message = choice.message
     if getattr(message, "refusal", None):
         return {"refused": True, "answers": []}
-    return json.loads(message.content)
+    return read_batch(message.content)
 
 
 def cli_env(**extra: str) -> dict[str, str]:
@@ -302,7 +325,7 @@ def ask_codex_cli(model: str, effort: str | None, system: str, user: str, schema
 def score(rows: list[dict], answers: list[dict[str, dict]]) -> dict:
     """Top-1 and top-2 per set, averaged over runs; a missing answer counts as wrong."""
     result = {}
-    for kind in ("positive", "near-miss"):
+    for kind in KINDS:
         subset = [row for row in rows if row["kind"] == kind]
         top1 = top2 = 0
         misses = []
@@ -312,7 +335,8 @@ def score(rows: list[dict], answers: list[dict[str, dict]]) -> dict:
                 got = by_id.get(row["id"], {})
                 first, second = got.get("first"), got.get("second")
                 top1 += first in ok
-                top2 += first in ok or second in ok
+                # "none" in the second slot means no fallback. It cannot undo choosing a skill.
+                top2 += first in ok or (second != "none" and second in ok)
                 if first not in ok:
                     misses.append({"run": run, "id": row["id"], "expected": row["expected"], "first": first, "second": second})
         total = len(subset) * len(answers)
@@ -349,6 +373,8 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="print the first batch request and exit")
     args = parser.parse_args()
 
+    if args.runs < 1 or args.batch_size < 1 or args.truncate < 0:
+        parser.error("--runs and --batch-size must be positive; --truncate must be non-negative")
     descriptions = load_descriptions(args.truncate)
     rows = load_prompts(args.prompts)
     problems, warnings = lint(rows, load_descriptions(0))
@@ -400,8 +426,10 @@ def main() -> int:
     print(f"\nRouting evaluation: {args.provider} `{args.model}`, descriptions {condition}, {args.runs} run(s)\n")
     print("| Set | Prompts | Top-1 | Top-2 |")
     print("| --- | ---: | ---: | ---: |")
-    for kind in ("positive", "near-miss"):
+    for kind in KINDS:
         s = scores[kind]
+        if not s["n"]:
+            continue
         print(f"| {kind} | {s['n']} | {s['top1']:.3f} | {s['top2']:.3f} |")
     if flags["refused_batches"] or flags["truncated_batches"] or flags["failed_batches"]:
         print(f"\nRefused batches: {flags['refused_batches']}. Truncated batches: {flags['truncated_batches']}. "

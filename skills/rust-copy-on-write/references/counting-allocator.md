@@ -14,18 +14,29 @@ pub static BYTES: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Counting;
 
+// SAFETY: delegate all operations to System with the caller's layout and pointer.
+// Atomic counter updates do not allocate or unwind.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
         BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller supplies a valid nonzero layout.
         unsafe { System.alloc(layout) }
     }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller supplies a valid nonzero layout.
+        unsafe { System.alloc_zeroed(layout) }
+    }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: the caller returns the live allocation with its original layout.
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
         BYTES.fetch_add(new_size, Ordering::Relaxed);
+        // SAFETY: the caller supplies the original allocation, layout, and valid new size.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }

@@ -296,8 +296,6 @@ crate pinned below 0.32, where `with_foreign` is the only spelling.
   path.
 - Take the trait as `Arc<dyn Trait>`. Use `#[uniffi::export(foreign)]` when only foreign
   implementations cross, and `#[uniffi::export(rust, foreign)]` when both sides implement it.
-  Do not add `callback_interface` or, on 0.32 or later, `with_foreign` to new code
-  (`references/interface-patterns.md` has the migration rule).
 
 ## Mobile ownership shape
 

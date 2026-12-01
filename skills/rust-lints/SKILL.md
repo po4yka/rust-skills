@@ -88,8 +88,8 @@ behind each key, and when an entry does not fire or a test exemption does not ap
 ```toml
 # No msrv key: clippy reads `rust-version`, and an msrv key that differs overrides it.
 
-# Name both consumers of a duplicate major version in a comment.
-allowed-duplicate-crates = ["bitflags"]
+# Only when multiple_crate_versions is enabled: name both consumers of each exception.
+# allowed-duplicate-crates = ["bitflags"]
 
 # Keep `true` for a crate on crates.io or a stable FFI or binding surface.
 avoid-breaking-exported-api = true

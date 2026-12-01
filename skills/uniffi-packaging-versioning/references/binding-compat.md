@@ -169,30 +169,9 @@ cargo run --locked -p <ffi-crate> --features cli --bin uniffi-bindgen -- \
   --no-format --out-dir <tmp>
 ```
 
-Wrap generation in one checked-in script with an optional library-path
-argument (default: the host library) and two modes:
-
-- `--check` (the default): generate into a temporary directory and `diff`
-  against the checked-in files. Exit non-zero on any difference.
-- `--write`: overwrite the checked-in files.
-
-The generator reads ELF, Mach-O, and PE libraries and static archives on any
-host. To prove target independence, run the script in `--check` mode with each
-shipping library as its input; the raw generator output always differs from
-the checked-in files. Pass the unstripped
-`target/<triple>/<profile>/lib<crate_name>.so` or `.a`. The generator reads ELF
-metadata from the symbol table only, so a stripped `.so`, such as the one
-inside an APK or AAB, gives no metadata.
-
-Check in the generated Kotlin file, Swift file, C header, and modulemap: they
-are the contract that consumers compile against, and their diff is the review
-signal. Do not hand-edit them; the next regeneration discards the edit. Put a
-fix in the Rust crate or in the consumer adapter.
-Read `references/binding-compat.md` when you write or fix the script, review an
-FFI diff, or coordinate a breaking change.
-
-Commit the regenerated files with the Rust change; a split commit gives
-`git bisect` a broken state. A `--check` diff in CI blocks the merge.
+The generator accepts ELF, Mach-O, PE, and static archives on any host.
+For each shipping library, run the [regeneration script](#regeneration-script-contract)
+in `--check` mode. Commit the regenerated files with the Rust change.
 
 ## CI gate
 

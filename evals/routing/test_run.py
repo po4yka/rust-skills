@@ -6,6 +6,10 @@ Run:
 """
 import importlib.util
 import pathlib
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest import mock
 import unittest
 
 SOURCE = pathlib.Path(__file__).resolve().parent / "run.py"
@@ -76,7 +80,7 @@ class Score(unittest.TestCase):
         }]
         result = run.score(rows, answers)
         self.assertEqual((result["positive"]["top1"], result["positive"]["top2"]), (0.5, 1.0))
-        self.assertEqual((result["near-miss"]["top1"], result["near-miss"]["top2"]), (0.5, 1.0))
+        self.assertEqual((result["near-miss"]["top1"], result["near-miss"]["top2"]), (0.5, 0.5))
 
     def test_a_missing_answer_counts_as_wrong(self):
         rows = [row("p1", "rust-a", "positive", "rust-a")]
@@ -94,6 +98,35 @@ class Schema(unittest.TestCase):
         item = schema["properties"]["answers"]["items"]
         self.assertEqual(item["properties"]["first"]["enum"], ["rust-a", "none"])
         self.assertFalse(item["additionalProperties"])
+
+
+class ApiBatches(unittest.TestCase):
+    def test_openai_marks_truncation_refusal_and_empty_content(self):
+        sdk = mock.MagicMock()
+        cases = [("length", None, None, "truncated"), ("stop", None, "refused", "refused"),
+                 ("stop", None, None, "failed"), ("stop", "{", None, "failed")]
+        with mock.patch.dict(sys.modules, openai=sdk):
+            for finish, content, refusal, status in cases:
+                message = SimpleNamespace(content=content, refusal=refusal)
+                sdk.OpenAI.return_value.chat.completions.create.return_value = SimpleNamespace(
+                    choices=[SimpleNamespace(finish_reason=finish, message=message)])
+                with self.subTest(finish=finish, content=content, refusal=refusal):
+                    self.assertEqual(run.ask_openai("m", None, "s", "u", {}), {status: True, "answers": []})
+
+    def test_anthropic_reports_an_empty_or_invalid_text_block(self):
+        sdk = mock.MagicMock()
+        with mock.patch.dict(sys.modules, anthropic=sdk):
+            for content in ([], [SimpleNamespace(type="text", text="not JSON")]):
+                sdk.Anthropic.return_value.messages.create.return_value = SimpleNamespace(
+                    stop_reason="end_turn", content=content)
+                self.assertEqual(run.ask_anthropic("m", None, "s", "u", {}), {"failed": True, "answers": []})
+
+    def test_nonpositive_runs_and_batch_sizes_fail_during_argument_validation(self):
+        for flag in ("--runs", "--batch-size"):
+            result = subprocess.run([sys.executable, str(SOURCE), flag, "0", "--dry-run"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("must be positive", result.stderr)
 
 
 class CliProviders(unittest.TestCase):

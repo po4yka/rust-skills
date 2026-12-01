@@ -10,12 +10,9 @@ every file edit. It reads the hook event on stdin and finds the edited paths:
   `*** Add File:`, `*** Update File:`, `*** Delete File:`, or `*** Move to:`
   line per file.
 
-When a path is a catalog file, it runs scripts/validate-skills.py (well under a
-second). On failure it writes the problems to stderr and exits 2: both clients
-show that text to the model next to the tool result, so the agent fixes the
-problem in the same turn. Every other case exits 0 and prints nothing. The
-hook never blocks on its own failure: a bad event or a crash in the validator
-exits 0, because a broken hook must not stop an edit.
+For a catalog edit, run scripts/validate-skills.py. Report a failed check or an
+unexpected validator crash on stderr and exit 2. A bad event, missing validator,
+or Python without tomllib exits 0 without output.
 
 Test it by hand:
 
@@ -24,6 +21,7 @@ Test it by hand:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import subprocess
@@ -107,7 +105,7 @@ def check(event: object) -> int:
         return 0
     cwd = Path(event["cwd"]) if isinstance(event.get("cwd"), str) else Path.cwd()
     touched = catalog_paths(edited_paths(event), cwd)
-    if not touched:
+    if not touched or not VALIDATOR.is_file() or importlib.util.find_spec("tomllib") is None:
         return 0
     try:
         result = subprocess.run(

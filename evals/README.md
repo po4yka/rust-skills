@@ -17,11 +17,13 @@ the catalog commit, the client version, and the exact model IDs (`docs/releasing
 
 ## `routing/`: selection from a list
 
-- `prompts.jsonl`: four prompts per skill. Three are positives that the skill owns. One is a
+- `prompts.jsonl` has four routing prompts per skill and a separate set of outside-catalog requests. Three are positives that the skill owns. One is a
   near-miss: it shares surface terms with the skill but belongs to a sibling, or to no skill
-  (`"expected": "none"`, 2 prompts). Each row has `id`, `skill`, `kind`, `prompt`, `expected`,
+  (`"expected": "none"`). Each row has `id`, `skill`, `kind`, `prompt`, `expected`,
   `accepted_alternates`, and `source`. The initial prompts were written from the skill bodies at catalog
   commit `5d5f470`, blind to the descriptions. Later additions use the same method.
+  Outside-catalog requests expect `none` as the first choice. The runner reports their scores separately.
+  A second choice of `none` means no fallback and earns no credit for abstention.
   Each `source` names the source section; a later move into `references/` does not update it.
 - `negative-cases.md`: phrases a description must not claim. `scripts/validate-skills.py`
   enforces it on every run.
@@ -60,7 +62,7 @@ asked to choose. What it does not prove:
 
 ## `plugin/`: a real client
 
-Six cases, one per bundle of `bundles.toml`. Each `case.yaml` holds a natural request that never
+The suite has one case per bundle in `bundles.toml`. Each `case.yaml` holds a natural request that never
 names a skill. Two graders per case:
 
 - `skill-fired` in `case.yaml` (`tool_used: Skill` with an `input_match` on the skill name)
@@ -94,8 +96,7 @@ IDs, and fails when the result names no plugin.
 What a green result proves: on that client, model, and catalog commit, a natural request loads
 the skill and the answer carries its verifier. What it does not prove: behavior on Codex, Cursor,
 or another client; behavior with all 51 skills installed when the client truncates its listing
-(the suite loads the whole plugin, so it measures the full listing); or that six cases represent
-51 skills.
+(the suite loads the whole plugin, so it measures the full listing); or performance on skills outside the cases.
 
 ## `outcome/`: the work itself
 
@@ -111,7 +112,9 @@ a review of a library module whose defects range from undefined behavior to a ge
   on a file the agent changed, a `tool_used` limit, the `skill-fired` indicator, and judged
   criteria on one file. `graders/*.md` hold the judged criteria on the trace or the final answer.
   Each judged criterion has a PASS line and a FAIL line taken from the owning skill's rules and
-  verifier table.
+  verifier table. Command-trace criteria judge the actual invocation, including quoted arguments
+  and toolchain selectors. A judge can miss an action in a clipped trace. For dependency changes,
+  one criterion reads the final manifest and another counts packages in Cargo's lockfile.
 - `scaffold.sh` builds the workspace from `files/` (and `next/`, for the case that needs git
   history). The operator sets `CARGO_NET_OFFLINE=true`; case files set no environment
   overrides. The workflow and cross-agent runner enforce this offline Cargo setting.
@@ -145,7 +148,7 @@ bubblewrap starts. See [upstream issue #99269](https://github.com/anthropics/cla
 Do not disable the sandbox or its socket filter to make an evaluation pass.
 The summary rejects the observed sandbox failure even if the agent returns
 normally and the run has numeric scores. It also rejects compiler libraries
-blocked by the sandbox.
+blocked by the sandbox. Every case must complete its configured run count in both arms. A partial report remains available for diagnosis.
 
 `--scaffold` runs `scaffold.sh` from this repository, and `--allow-tools` lets the agent run cargo
 and edit the workspace. The command sets no `--threshold`: the result is a measurement, and the

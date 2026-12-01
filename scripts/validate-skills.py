@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = ROOT / "skills"
@@ -79,6 +80,8 @@ def plain_scalar_problem(value: str) -> str | None:
         return None
     if value[0] in YAML_INDICATORS:
         return f"starts with {value[0]!r}, which YAML reads as an indicator, not as text"
+    if YAML_NULL_OR_BOOL.fullmatch(value) or YAML_NUMBER.fullmatch(value):
+        return "is a non-string YAML scalar"
     if ": " in value or value.endswith(":"):
         return "contains ': ', which YAML reads as a second mapping key"
     if " #" in value:
@@ -262,6 +265,22 @@ def link_targets(prose: str) -> set[str]:
     return targets
 
 
+def heading_anchors(prose: str) -> set[str]:
+    """GitHub anchors for the ATX headings and explicit anchors used by skill files."""
+    headings = set()
+    for heading in re.findall(r"^ {0,3}#{1,6}[ \t]+(.+)$", prose, re.M):
+        label = re.sub(r"[ \t]+#+[ \t]*$", "", heading).strip()
+        label = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", label)
+        slug = re.sub(r"[^\w -]", "", label.lower()).replace(" ", "-")
+        anchor = slug
+        suffix = 0
+        while anchor in headings:
+            suffix += 1
+            anchor = f"{slug}-{suffix}"
+        headings.add(anchor)
+    return headings | set(re.findall(r"""<a\s+(?:id|name)=["']([^"']+)["']""", prose, re.I))
+
+
 def check_skill_files(skill_dir: Path) -> None:
     """Shape, characters, fences, and links of every file an install copies.
 
@@ -282,6 +301,8 @@ def check_skill_files(skill_dir: Path) -> None:
             fail(where, "only SKILL.md and references/*.md may live in a skill; every other file ships to consumers")
 
     linked_from_skill: set[Path] = set()
+    anchors: dict[Path, set[str]] = {}
+    fragments: list[tuple[str, Path, str, str]] = []
     for markdown in sorted(skill_dir.rglob("*.md")):
         if markdown.is_symlink():
             continue
@@ -299,31 +320,41 @@ def check_skill_files(skill_dir: Path) -> None:
                     f"{match.start() + 1}; a reader cannot see what an agent reads",
                 )
         prose = check_fences(text, rel)
+        anchors[markdown.resolve()] = heading_anchors(prose)
 
         # A bare code span in a prose list is the other way the skills name a
         # reference, so it has to resolve too.
-        for target in sorted(set(re.findall(r"`(references/[^`]+\.md)`", text))):
+        for target in sorted(set(re.findall(r"`(references/[^`]+\.md)`", prose))):
             if not (skill_dir / target).is_file():
                 fail(rel, f"points at a missing reference file: {target}")
+            elif (skill_dir / target).resolve() == markdown.resolve():
+                fail(rel, f"points to itself: {target}")
             elif markdown == skill_md:
                 linked_from_skill.add((skill_dir / target).resolve())
 
         for target in sorted(link_targets(prose)):
-            path = target.split("#", 1)[0]
-            if not path or re.match(r"[a-z][a-z0-9+.-]*:", path):
+            path, _, fragment = target.partition("#")
+            if re.match(r"[a-z][a-z0-9+.-]*:", path):
                 continue
-            resolved = (markdown.parent / path).resolve()
+            resolved = (markdown.parent / unquote(path)).resolve() if path else markdown.resolve()
             if not resolved.is_relative_to(skill_dir.resolve()):
                 fail(rel, f"links outside its skill directory: {target}; name the other skill instead")
             elif not resolved.exists():
                 fail(rel, f"points at a missing file: {target}")
-            elif resolved == markdown.resolve():
+            elif path and resolved == markdown.resolve():
                 fail(rel, f"links to itself: {target}; the reader is already in this file, so delete the pointer")
-            elif markdown == skill_md:
-                linked_from_skill.add(resolved)
+            else:
+                if fragment:
+                    fragments.append((rel, resolved, unquote(fragment), target))
+                if markdown == skill_md:
+                    linked_from_skill.add(resolved)
 
         for span in sorted(set(re.findall(r"\bskills/[a-z0-9-]+/[^\s`)]*", text))):
             fail(rel, f"names a repository path: {span}; name the skill, or use a path relative to this file")
+
+    for rel, resolved, fragment, target in fragments:
+        if fragment not in anchors.get(resolved, set()):
+            fail(rel, f"links to a missing anchor: {target}")
 
     # A reference that SKILL.md never names is reachable only by chance: the
     # agent loads SKILL.md, and a pointer two files deep is one it rarely follows.
@@ -447,14 +478,24 @@ def check_routing_cases(descriptions: dict[str, str]) -> None:
     lines = text.split("\n")
     row_line = re.compile(r"^\|\s*[^|]+?\s*\|\s*[a-z0-9-]+\s*\|(?:\s*[a-z0-9-]+\s*\|)?\s*$")
     separator_line = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+\s*$")
+    width = 0
     for index, line in enumerate(lines):
         if not line.lstrip().startswith("|"):
+            width = 0
             continue
         following = lines[index + 1] if index + 1 < len(lines) else ""
-        if separator_line.match(line) or separator_line.match(following):
+        if separator_line.match(following):
+            width = following.count("|") - 1
+            if width not in (2, 3) or line.count("|") - 1 != width:
+                fail(f"tests/routing-cases.md:{index + 1}", "routing table header and separator must have the same two or three columns")
+            continue
+        if separator_line.match(line):
             continue
         if not row_line.match(line):
             fail(f"tests/routing-cases.md:{index + 1}", f"table line is not a routing row, so no gate reads it: {line.strip()!r}")
+        elif line.count("|") - 1 != width:
+            fail(f"tests/routing-cases.md:{index + 1}",
+                 f"routing row needs {width} columns to match its table header: {line.strip()!r}")
 
     for phrase, skill in rows:
         # A phrase that every description shares ("Use when") or a one- or
@@ -483,7 +524,7 @@ def check_routing_cases(descriptions: dict[str, str]) -> None:
     for phrase, skill in rows:
         if skill not in descriptions:
             fail("tests/routing-cases.md", f"routes {phrase!r} to {skill!r}, which is not in skills/")
-        elif phrase.lower() not in descriptions[skill].lower():
+        elif phrase.lower() not in description_claims(descriptions[skill]).lower():
             fail(
                 f"skills/{skill}/SKILL.md",
                 f"description no longer contains the routing phrase {phrase!r}; "

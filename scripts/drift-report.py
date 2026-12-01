@@ -109,9 +109,9 @@ def toolchain_report(stable: str | None) -> int:
 
 def dependencies() -> list[str]:
     manifest = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))
-    names = []
+    names = set()
     for name, spec in manifest.get("dependencies", {}).items():
-        names.append(spec.get("package", name) if isinstance(spec, dict) else name)
+        names.add(spec.get("package", name) if isinstance(spec, dict) else name)
     return sorted(names)
 
 
@@ -156,7 +156,11 @@ def crates_report(delay: float) -> int:
             errors.append(f"- `{crate}`: not in `checks/Cargo.lock`")
         elif latest > have:
             rows.append((crate, have, latest, compatible(have, latest)))
-    if not rows and not errors:
+    if errors:
+        print("Dependency check incomplete:", file=sys.stderr)
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+    if not rows:
         print("Every crate in `checks/Cargo.toml` is locked at its newest stable release.")
         return 0
     breaking = [r for r in rows if not r[3]]
@@ -179,9 +183,6 @@ def crates_report(delay: float) -> int:
         for crate, have, latest, _ in compatible_rows:
             print(f"| `{crate}` | {fmt(have)} | {fmt(latest)} |")
         print()
-    if errors:
-        print("**Not checked:**\n")
-        print("\n".join(errors))
     return DRIFT
 
 

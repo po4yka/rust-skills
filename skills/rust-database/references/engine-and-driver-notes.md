@@ -47,7 +47,7 @@ ALTER ROLE app_rw SET idle_in_transaction_session_timeout = '60s';
   next health check or first use. Expect that error and let the pool replace
   the connection.
 - Retry `40001` `serialization_failure` and `40P01` `deadlock_detected` by
-  default. `SKILL.md` names the opt-in cases. Do not match class `40` by prefix: it also holds `40002`
+  default. [Isolation and retry classification](isolation-and-retry.md) lists the opt-in cases. Do not match class `40` by prefix: it also holds `40002`
   `transaction_integrity_constraint_violation` and `40003`
   `statement_completion_unknown`.
 - `CREATE INDEX CONCURRENTLY` cannot run inside a transaction block. A failed

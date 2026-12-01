@@ -220,7 +220,9 @@ E0308 or E0277 errors between types that look identical. rustc 1.99.1 adds
 dependency graph".
 
 ```bash
-cargo tree -d -e normal --depth 0 --workspace | grep '^opentelemetry'  # expect no output
+set -euo pipefail
+duplicates=$(cargo tree --locked -d -e normal --depth 0 --workspace)
+printf '%s\n' "$duplicates" | awk '/^opentelemetry/ { print; found = 1 } END { exit found }'
 ```
 
 ## Bound the exporter

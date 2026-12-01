@@ -21,6 +21,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SOURCE = pathlib.Path(__file__).resolve().parent / "validate-skills.py"
 SPEC = importlib.util.spec_from_file_location("validate_skills", SOURCE)
@@ -38,6 +39,11 @@ class TestPlainScalar(unittest.TestCase):
         # Every description in the catalog carries these. They are safe inside
         # a plain scalar and must not be rejected.
         self.assertIsNone(problem('Triggers on "unsafe", "FFI", extern "C", E0793, and Box::leak.'))
+
+    def test_non_string_yaml_scalars_fail(self):
+        for value in ("true", "FALSE", "~", "Null", "123", "0x1f", "2.5", ".NaN"):
+            with self.subTest(value=value):
+                self.assertIsNotNone(problem(value))
 
     def test_a_colon_inside_the_value_is_rejected(self):
         # skills/rust-send-sync shipped this. The CLI reported
@@ -181,10 +187,27 @@ license: BSD-3-Clause"""
             body="Read [a](references/a.md) when needed. Read `references/b.md` when needed.\n",
             files={
                 "references/a.md": "See [b](b.md#part) and [back](../SKILL.md) and [web](https://example.com).\n",
-                "references/b.md": "# B\n",
+                "references/b.md": "# B\n\n## Part\n",
             },
         )
         self.assertEqual(found, [])
+
+    def test_local_and_sibling_heading_anchors(self):
+        found = self.run_skill(
+            self.VALID,
+            body="[first](#example) [duplicate](#example-1) [sibling](references/a.md#api_shape)"
+                 " [bad local](#absent) [bad sibling](references/a.md#fenced)\n## Example\n",
+            files={"references/a.md": "## `API_Shape`\n```text\n# Fenced\n```\n"},
+        )
+        self.assertEqual(len(found), 2, found)
+        self.assertTrue(any("#absent" in f for f in found))
+        self.assertTrue(any("#fenced" in f for f in found))
+
+    def test_code_span_cannot_point_at_its_own_reference(self):
+        found = self.run_skill(self.VALID, body="Read `references/a.md`.",
+                               files={"references/a.md": "Read `references/a.md`."})
+        self.assertEqual(len(found), 1)
+        self.assertIn("points to itself", found[0])
 
     def test_missing_sibling_reference_fails(self):
         found = self.run_skill(
@@ -361,9 +384,9 @@ class TestRoutingGuard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "routing-cases.md"
             path.write_text(corpus or self.CORPUS, encoding="utf-8")
-            validate_skills.ROUTING = path
             validate_skills.failures.clear()
-            validate_skills.check_routing_cases(descriptions)
+            with patch.object(validate_skills, "ROUTING", path):
+                validate_skills.check_routing_cases(descriptions)
             return list(validate_skills.failures)
 
     def test_the_rival_keeping_the_phrase_fails(self):
@@ -395,6 +418,15 @@ class TestRoutingGuard(unittest.TestCase):
                 corpus = "| Phrase | Skill |\n| --- | --- |\n| catch_unwind | rust-panic-safety |\n" + row + "\n"
                 found = self.run_corpus({"rust-panic-safety": "covers catch_unwind"}, corpus)
                 self.assertTrue(any("not a routing row" in f for f in found), found)
+
+    def test_a_guarded_table_row_needs_its_rival(self):
+        corpus = self.CORPUS.replace("| rust-panic-safety | rust-discipline |", "| rust-panic-safety |")
+        found = self.run_corpus({"rust-discipline": "API design", "rust-panic-safety": "panic policy"}, corpus)
+        self.assertTrue(any("needs 3 columns" in f for f in found), found)
+
+    def test_the_owner_cannot_claim_a_phrase_only_in_not_for(self):
+        found = self.run_corpus({"rust-discipline": "API design", "rust-panic-safety": "Catch. Not for panic policy."})
+        self.assertTrue(any("no longer contains" in f for f in found), found)
 
     def test_a_phrase_every_description_shares_fails(self):
         corpus = "| Phrase | Skill |\n| --- | --- |\n| Use when | rust-panic-safety |\n| ab | rust-discipline |\n"
@@ -671,8 +703,9 @@ skills = ["rust-c"]
             ceilings.write_text("[body_tokens]\nrust-a = 5000\n\n[cross_refs]\nrust-a = 3\n", encoding="utf-8")
             git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True)
             git("init", "-q")
-            git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "add", ".")
-            git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base")
+            git("add", ".")
+            git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                "-c", "core.hooksPath=/dev/null", "commit", "-qm", "base")
             validate_skills.ROOT = root
             cases = {
                 "unchanged": ({"body_tokens": {"rust-a": 5000}, "cross_refs": {"rust-a": 3}}, 0),

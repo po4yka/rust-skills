@@ -238,10 +238,11 @@ Tests: `scripts/test_agent_hook.py`.
   indicator character, because the skills CLI and the agent runtimes read the file with one;
 - every link outside a code fence (inline, reference-style, or HTML `href`/`src`) resolves from
   the file that holds it, stays inside the skill directory, and does not point at its own file;
-  every `references/*.md` code span exists, and no file names a `skills/<name>/` repository path;
+  local heading links resolve, every `references/*.md` code span names another file that exists,
+  and no file names a `skills/<name>/` repository path;
 - every phrase in `tests/routing-cases.md` still appears in the description it routes to, is at
   least three characters long, and appears in no other description outside a `Not for` sentence;
-  every table line of that file is a row the check reads; and every skill has at least one
+  each row has the number of cells in its table header; and every skill has at least one
   routing case;
 - the README catalog and its Mermaid routing graph name every skill on disk exactly once;
 - every skill is in exactly one bundle of `bundles.toml`, and each bundle has a README install

@@ -127,13 +127,11 @@ Swift copies the bytes to `Data`, then passes the exact, unchanged value to
 `rs_buffer_release` once, never to `free`, `deallocate`, or a Foundation release
 function: the release function cannot validate pointer provenance.
 
-Apply these rules on the Rust side:
+On the Rust side:
 
-- Use a zeroed buffer (null, 0, 0) as the one empty value. It means "nothing
-  to free", because Swift zero-initializes `rs_buffer_t()` and `rs_error_t()`.
-- Carry the real capacity, because `Vec::from_raw_parts` needs the original
-  allocation's capacity.
-- Never rebuild a `Vec` when `len > capacity`.
+- Use (null, 0, 0) for an empty buffer. Swift zero-initializes `rs_buffer_t()` and `rs_error_t()`.
+- Keep the original capacity for `Vec::from_raw_parts`.
+- Rebuild only the unchanged, non-null, nonempty descriptor with `len <= capacity <= isize::MAX`.
 - Map every zero-length borrowed input to `&[]`, because
   `slice::from_raw_parts` needs a non-null pointer even for length zero, and
   an empty Swift buffer can have a nil `baseAddress`.
