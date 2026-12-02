@@ -120,20 +120,21 @@ fn main() {
 ## An exact-size, double-ended iterator
 
 `size_hint` is overridden before `ExactSizeIterator`, and `next` and `next_back` meet in the
-middle without handing out one element twice.
+middle without handing out one element twice. Use `usize` bounds so every remaining
+length fits the return type of `len()`, including on a 16-bit target.
 
 ```rust,run
-pub struct Ids { lo: u32, hi: u32 }
+pub struct Ids { lo: usize, hi: usize }
 
 impl Iterator for Ids {
-    type Item = u32;
-    fn next(&mut self) -> Option<u32> {
+    type Item = usize;
+    fn next(&mut self) -> Option<Self::Item> {
         if self.lo >= self.hi { return None; }
         self.lo += 1;
         Some(self.lo - 1)
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let n = self.hi.saturating_sub(self.lo) as usize;
+        let n = self.hi.saturating_sub(self.lo);
         (n, Some(n))
     }
 }
@@ -141,7 +142,7 @@ impl Iterator for Ids {
 impl ExactSizeIterator for Ids {}
 
 impl DoubleEndedIterator for Ids {
-    fn next_back(&mut self) -> Option<u32> {
+    fn next_back(&mut self) -> Option<Self::Item> {
         if self.lo >= self.hi { return None; }
         self.hi -= 1;
         Some(self.hi)
@@ -149,6 +150,11 @@ impl DoubleEndedIterator for Ids {
 }
 
 fn main() {
+    let mut full = Ids { lo: 0, hi: usize::MAX };
+    assert_eq!(full.len(), usize::MAX);
+    assert_eq!(full.next_back(), Some(usize::MAX - 1));
+    assert_eq!(full.len(), usize::MAX - 1);
+    assert_eq!(Ids { lo: 1, hi: 0 }.len(), 0);
     assert_eq!(Ids { lo: 0, hi: 3 }.len(), 3);
     assert_eq!(Ids { lo: 0, hi: 3 }.enumerate().rev().collect::<Vec<_>>(),
                vec![(2, 2), (1, 1), (0, 0)]);

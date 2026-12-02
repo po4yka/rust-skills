@@ -22,7 +22,11 @@ Cover the contracts that the change touches. A new command covers all of them:
 - every configuration source alone and the complete precedence chain;
 - an invalid explicit config file and invalid environment value;
 - Ctrl-C during idle work and during output replacement;
-- an injected write or sync failure that preserves the old destination;
+- a temporary-file write, flush, or file-sync failure before replacement: check
+  the failure status and that the old destination still contains its original bytes;
+- a parent-directory sync failure after a successful Unix rename, when durable
+  replacement is required: check the failure status, the new destination bytes,
+  and a diagnostic that says the replacement is visible and its durability is unknown;
 - refusal to overwrite without the explicit overwrite option;
 - terminal auto behavior with both terminal and pipe-backed streams;
 - generated completion files for every supported shell.

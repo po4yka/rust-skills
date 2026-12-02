@@ -43,8 +43,23 @@ Rules:
 
 ## DirectByteBuffer
 
-Allocate the buffer with `ByteBuffer.allocateDirect` on the JVM side, then map
-the address in Rust:
+Define the payload as the bytes from `position()` up to `limit()`. At the JNI
+boundary, pass a [slice](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html#slice())
+of the direct buffer. The view starts at the payload and its capacity equals
+`remaining()`. This shares storage and leaves the original cursor unchanged.
+
+```kotlin
+fun consumePayload(buffer: java.nio.ByteBuffer) {
+    require(buffer.isDirect)
+    consumeWindow(buffer.slice())
+}
+
+private external fun consumeWindow(window: java.nio.ByteBuffer)
+```
+
+Map the supplied view in Rust. JNI reports its base address and capacity. It
+does not apply the Java cursor. A buffer that allocates 64 bytes and flips
+after writing three has 3 bytes of payload. Passing the original exposes all 64.
 
 ```rust
 use jni::objects::JByteBuffer;
@@ -55,14 +70,18 @@ use jni::Env;
 // lifetime and aliasing contract.
 unsafe fn map_direct_buffer<'local>(
     env: &Env<'local>,
-    buf: &'local JByteBuffer<'local>,
+    window: &'local JByteBuffer<'local>,
 ) -> jni::errors::Result<&'local [u8]> {
-    let ptr = env.get_direct_buffer_address(buf)?;
-    let len = env.get_direct_buffer_capacity(buf)?;
+    let len = env.get_direct_buffer_capacity(window)?;
+    if len == 0 { return Ok(&[]); }
+    let ptr = env.get_direct_buffer_address(window)?;
     // SAFETY: the caller upholds this function's safety contract.
     Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 ```
+
+Test the native entry with a nonzero position and sentinel bytes outside the
+window. Check the bytes, an empty window, and the original cursor after return.
 
 The returned lifetime is tied to the borrowed local reference. The function is
 still `unsafe`. The caller must prove that the direct buffer stays allocated and
