@@ -12,7 +12,7 @@ python3 checks/platform-workflows/wasip3_smoke.py --tools /tmp/rust-platform-too
 ```
 
 The installer checks official release-asset SHA-256 values before copying the
-executables. Pins cover Wasmtime 50.0.1 and wasm-tools 1.263.0 on Linux x86_64,
+executables. Pins cover Wasmtime 51.0.2 and wasm-tools 1.264.0 on Linux x86_64,
 Linux aarch64, and macOS arm64. It writes only to the supplied output directory.
 
 The guest waits for a WASI 0.3 async clock and reads a file. The check verifies

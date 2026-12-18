@@ -52,7 +52,7 @@ jobs:
       - name: Set up the YAML parser for case tests
         run: |
           python3 -m venv "$RUNNER_TEMP/eval-python"
-          "$RUNNER_TEMP/eval-python/bin/pip" install 'PyYAML==6.0.3'
+          "$RUNNER_TEMP/eval-python/bin/pip" install 'PyYAML==6.0.5'
           echo "$RUNNER_TEMP/eval-python/bin" >> "$GITHUB_PATH"
 
       - name: Check the catalog and the client installs

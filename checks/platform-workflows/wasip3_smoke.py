@@ -35,8 +35,8 @@ def main():
     wasmtime, wasm_tools = args.tools.resolve() / "wasmtime", args.tools.resolve() / "wasm-tools"
     runtime = checked([wasmtime, "--version"]).strip()
     tooling = checked([wasm_tools, "--version"]).strip()
-    require(runtime.startswith("wasmtime 50.0.1 "), runtime)
-    require(tooling.split()[:2] == ["wasm-tools", "1.263.0"], tooling)
+    require(runtime.startswith("wasmtime 51.0.2 "), runtime)
+    require(tooling.split()[:2] == ["wasm-tools", "1.264.0"], tooling)
     with tempfile.TemporaryDirectory(prefix="wasip3-smoke-") as directory:
         work = Path(directory)
         component = work / "guest.wasm"

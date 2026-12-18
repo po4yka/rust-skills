@@ -12,16 +12,16 @@ import urllib.request
 
 PINS = {
     ("Linux", "aarch64"): [
-        ("wasmtime", "v50.0.1", "wasmtime-v50.0.1-aarch64-linux.tar.xz", "d737e077416d78fbfb0a008229ec27d6a0fd5a4924874b8c38b293c850cf4094"),
-        ("wasm-tools", "v1.263.0", "wasm-tools-1.263.0-aarch64-linux.tar.gz", "773b5e6bf957f0d93a9a337c9c5fc4c35509706301a80799f57a76fa367fd1ca"),
+        ("wasmtime", "v51.0.2", "wasmtime-v51.0.2-aarch64-linux.tar.xz", "fdf4d72d805860fe370c1f97d4ff92558525f817a58d0f0020add8479bc6f875"),
+        ("wasm-tools", "v1.264.0", "wasm-tools-1.264.0-aarch64-linux.tar.gz", "1646cc35fb7c740c466595608588ee82e98b09f46b3976c6c79340c942df5bda"),
     ],
     ("Darwin", "arm64"): [
-        ("wasmtime", "v50.0.1", "wasmtime-v50.0.1-aarch64-macos.tar.xz", "960e5216c7ebd7e9b45e6561d15821b8b801b7d54aee28c7b91921aeb30c65c8"),
-        ("wasm-tools", "v1.263.0", "wasm-tools-1.263.0-aarch64-macos.tar.gz", "b568f04746a699c4068b8d751779b60b501cf2cab6d259a3bc973eb5eeb1f62b"),
+        ("wasmtime", "v51.0.2", "wasmtime-v51.0.2-aarch64-macos.tar.xz", "69412c86047507c7d450f50e225f2ef5225b1b6488243e028d82e20a7445e601"),
+        ("wasm-tools", "v1.264.0", "wasm-tools-1.264.0-aarch64-macos.tar.gz", "d62e818727b3ee2d7c90835ab8cf6f0c5aea3eb14e02ea883dc8332b8ee6a3f1"),
     ],
     ("Linux", "x86_64"): [
-        ("wasmtime", "v50.0.1", "wasmtime-v50.0.1-x86_64-linux.tar.xz", "685466455dd42a14774a86c36c8f2e45cbb9bd6d92a850139315df60a75498a5"),
-        ("wasm-tools", "v1.263.0", "wasm-tools-1.263.0-x86_64-linux.tar.gz", "21c036c1740a0552124c79c6e2170cb61c5b016005671a6d5bc06cf642165431"),
+        ("wasmtime", "v51.0.2", "wasmtime-v51.0.2-x86_64-linux.tar.xz", "e612cc8230a5c48671944e35d5f49ebe485c4280ab5caed201ec52b6e5f6ebfe"),
+        ("wasm-tools", "v1.264.0", "wasm-tools-1.264.0-x86_64-linux.tar.gz", "cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1"),
     ],
 }
 

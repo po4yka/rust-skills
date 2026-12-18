@@ -12,7 +12,7 @@ Foreign trait rules; Mobile ownership shape; A non-`Sync` Object field.
 
 ## Minimal boundary crate
 
-This block is a complete crate root. It compiles against UniFFI 0.32. Its `EngineError` and
+This block is a complete crate root. It compiles against UniFFI 0.33. Its `EngineError` and
 two-field `ProgressEvent` are minimal. The `ffi-error-progress-cancel` skill owns the full
 error taxonomy and the three-field event (`job_id`, `stage`, `fraction`). It is the single
 full copy of the `ProgressListener` callback pattern in the catalog.

@@ -235,8 +235,8 @@ either defect; only a device lane on that ABI does.
 
 In 0.33.0 the default module name follows the Rust library name. If `[lib].name`
 differs from the Cargo package name, check consumer imports and the Swift
-modulemap. Set `bindings.kotlin.package_name` and `bindings.swift.module_name`
-in the crate's `uniffi.toml` to select stable names.
+modulemap. Set `bindings.kotlin.package_name`, `bindings.swift.module_name`,
+or `bindings.python.module_name` in the crate's `uniffi.toml` to select stable names.
 
 A uniffi bump changes generated code and can change checksums. UniFFI 0.31.0,
 for example, removed the self type from method checksums. Handle the bump as
