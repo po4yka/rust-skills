@@ -7,6 +7,40 @@ toolchain and one set of crate versions. `docs/releasing.md` says when to tag.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
+This release fixes 56 audit findings across 42 skills in
+[#63](https://github.com/po4yka/rust-skills/pull/63).
+The catalog keeps all 51 skills in seven bundles on Rust 1.100.1, edition 2024.
+
+### Fixed
+
+- Prevent stale cancellation requests from stopping a new job. Keep foreign
+  buffers alive until the last access and expose only initialized bytes.
+- Prevent concurrent writers from replacing an existing file. Show when to
+  retry a SQLite commit and how to avoid a second write after a lost reply.
+- Correct examples for async cancellation, panic reports, HTTP limits,
+  tracing, mobile builds, and language bindings.
+- Require a release tag for manual publication. Check the tag before the
+  workflow publishes artifacts.
+
+### Changed
+
+- Update the locked test dependencies and the client checks. Use skills CLI
+  1.11.0, Wasmtime 51.0.2, and wasm-tools 1.264.0.
+- Run seven new integration tests against the published examples. The harness
+  now checks 608 Rust examples, including 122 behavior tests and 90 expected
+  compilation failures.
+- Report skill calls and file reads separately from answer scores. Require
+  evidence of an expected skill call in every plugin case.
+
+### Validation
+
+- The release has an approved exception for the plugin and outcome model
+  evaluations. The local plugin run stopped before completion. The outcome
+  suite did not run. The installation and fixture checks do not measure
+  skill selection or task quality.
+
 ## [0.6.0] - 2026-12-18
 
 ### Changed
@@ -357,7 +391,8 @@ binary releases. The harness came with it: frontmatter and link validation, the 
 `tests/routing-cases.md`, and a gate that type-checks every `rust` block, requires
 `compile_fail` blocks to fail with their named code, and runs `rust,run` probes.
 
-[Unreleased]: https://github.com/po4yka/rust-skills/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/po4yka/rust-skills/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/po4yka/rust-skills/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/po4yka/rust-skills/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/po4yka/rust-skills/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/po4yka/rust-skills/compare/v0.3.0...v0.4.0

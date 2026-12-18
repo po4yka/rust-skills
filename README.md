@@ -72,14 +72,14 @@ skill. It pins the content; it does not pin which skills a bundle contains, so c
 your bundle from [bundles.toml](bundles.toml).
 
 ```bash
-gh skill install po4yka/rust-skills rust-unsafe --pin v0.6.0
+gh skill install po4yka/rust-skills rust-unsafe --pin v0.7.0
 ```
 
 <details>
 <summary><b><code>gh skill</code> command for each bundle</b></summary>
 
 Set `RUST_SKILLS_REF` to a reviewed tag or full commit SHA that contains the
-listed skills. The `v0.6.0` tag includes all 51 skills, including `rust-allocators`.
+listed skills. The `v0.7.0` tag includes all 51 skills, including `rust-allocators`.
 
 ```bash
 : "${RUST_SKILLS_REF:?Set RUST_SKILLS_REF to a reviewed tag or full commit SHA}"
@@ -118,10 +118,10 @@ done
 **2. Claude Code plugin marketplace, pinned by the marketplace ref.** Add the marketplace at a
 release tag, then install a bundle plugin. The installed plugin records the commit SHA of that
 tag as its version, and it changes only when you add the marketplace at a newer tag. Without the
-`#v0.6.0` suffix the marketplace tracks `main`.
+`#v0.7.0` suffix the marketplace tracks `main`.
 
 ```text
-/plugin marketplace add po4yka/rust-skills#v0.6.0
+/plugin marketplace add po4yka/rust-skills#v0.7.0
 /plugin install rust-skills-language@rust-skills
 ```
 
@@ -132,7 +132,7 @@ it at a release tag, install a bundle plugin, and start a new session. Without `
 marketplace tracks `main`.
 
 ```bash
-codex plugin marketplace add po4yka/rust-skills --ref v0.6.0
+codex plugin marketplace add po4yka/rust-skills --ref v0.7.0
 codex plugin add rust-skills-language@rust-skills
 ```
 
@@ -145,8 +145,8 @@ Codex copies the whole repository (about 7 MB) into its cache for each plugin, w
 change that lands on `main`, add the marketplace with no ref, and let the client refresh it.
 CI runs on pull requests and pushes to `main`. Check the result for the installed commit;
 required checks are not enforced in the repository settings as of 2026-11-13.
-The [changelog](CHANGELOG.md) lists release exceptions. For v0.6.0, the paid plugin and
-outcome evaluations did not run. See [docs/releasing.md](docs/releasing.md) and the
+The [changelog](CHANGELOG.md) lists release changes and exceptions.
+See [docs/releasing.md](docs/releasing.md) and the
 [pending settings changes](docs/github-settings-approval.md).
 
 - **Claude Code.** Add the marketplace with no `#` suffix and install a bundle. Then run
@@ -188,7 +188,7 @@ outcome evaluations did not run. See [docs/releasing.md](docs/releasing.md) and 
   ```
 
   For Codex, this `.codex/config.toml` registers the marketplace and enables the bundle. The
-  first `codex plugin marketplace upgrade` in that repository installs it. Add `ref = "v0.6.0"`
+  first `codex plugin marketplace upgrade` in that repository installs it. Add `ref = "v0.7.0"`
   under `[marketplaces.rust-skills]` to pin a tag.
 
   ```toml
