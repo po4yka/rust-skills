@@ -148,7 +148,8 @@ The body starts at an `# Title` heading directly after the frontmatter.
 
 ## Toolchain updates
 
-The current compile pin is Rust 1.100.0, edition 2024. Read
+The current compile pin is Rust 1.100.1, edition 2024. Read
+`research/rust-1.100.1-2026-12.md` for the patch release. Read
 `research/rust-1.100.0-2026-11.md` for this update's scope and evidence.
 Read `research/rust-1.100-practical-workflows-2026-11.md` for the permanent
 regression and platform workflows added after that migration.

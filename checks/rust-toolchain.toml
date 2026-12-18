@@ -5,7 +5,7 @@
 # When you change the channel, run check.sh on that version and fix changed
 # diagnostics or examples. Keep baseline.txt empty; do not accept new failures.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 targets = ["x86_64-unknown-linux-gnu", "wasm32-wasip3"]
 # Clippy checks the lint templates. Matching LLVM tools check the real sample profile.
 components = ["clippy", "llvm-tools"]

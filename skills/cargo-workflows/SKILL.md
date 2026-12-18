@@ -182,7 +182,7 @@ Read [references/cross-compilation.md](references/cross-compilation.md) when you
 
 ## Rust edition
 
-Edition 2024 is the latest edition as of Rust 1.100.0. Keep one edition in `[workspace.package]`,
+Edition 2024 is the latest edition as of Rust 1.100.1. Keep one edition in `[workspace.package]`,
 inherited with `edition.workspace = true`, and bump it in a dedicated change. Two edition-2024
 changes alter drop order with a clean build and green tests, and their lints go quiet after the
 bump: run `-W rust_2024_compatibility` before `cargo fix --edition`.

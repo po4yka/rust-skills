@@ -6,7 +6,7 @@ A missing tool or different version fails; it does not produce a passing skip.
 ## WASIp3 runtime smoke
 
 ```bash
-rustup target add --toolchain 1.100.0 wasm32-wasip3
+rustup target add --toolchain 1.100.1 wasm32-wasip3
 python3 checks/platform-workflows/fetch_tools.py --output /tmp/rust-platform-tools
 python3 checks/platform-workflows/wasip3_smoke.py --tools /tmp/rust-platform-tools --output /tmp/rust-wasip3-evidence
 ```
@@ -25,7 +25,7 @@ disabled. It does not test network or thread support.
 On Apple Silicon macOS with Xcode `atos` and samply 0.13.1:
 
 ```bash
-rustup component add llvm-tools --toolchain 1.100.0
+rustup component add llvm-tools --toolchain 1.100.1
 python3 checks/platform-workflows/sample_pgo.py --output /tmp/rust-sample-pgo-new-run
 ```
 

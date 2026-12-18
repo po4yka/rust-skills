@@ -73,7 +73,7 @@ def published_stable() -> str:
 def dated_claims(pinned: str) -> dict[str, int]:
     """Skill -> number of 'as of Rust <pinned>' claims, matching x.y.z and x.y."""
     short = ".".join(pinned.split(".")[:2])
-    pattern = re.compile(rf"as of Rust (?:{re.escape(pinned)}|{re.escape(short)})(?![\d.]*\d)")
+    pattern = re.compile(rf"as of Rust(?:[ \t]+|[ \t]*\n[ \t]*)(?:{re.escape(pinned)}|{re.escape(short)})(?![\d.]*\d)")
     found: dict[str, int] = {}
     for path in sorted(SKILLS.rglob("*.md")):
         hits = len(pattern.findall(path.read_text(encoding="utf-8")))
