@@ -1,6 +1,6 @@
 # Variance tables, probe files, and worked repairs
 
-Deep material for `rust-variance`. Every result below comes from rustc 1.98.1, edition 2024,
+Deep material for `rust-variance`. Unless noted, results come from rustc 1.98.1, edition 2024,
 aarch64-apple-darwin, and Miri 0.1.0 on nightly 2026-05-15.
 
 Contents:
@@ -181,10 +181,10 @@ fn via_mut_unsize<'a, 'b: 'a>(x: Cell<&'b mut i32>) -> Cell<&'a mut dyn Send> { 
 | `PhantomData<*mut T>` | invariant | neither, whatever `T` is | a raw handle through which `T` is written, so it must also be invariant |
 | `PhantomData<Cell<T>>` | invariant | `Send` needs `T: Send`, never `Sync` | interior mutability held behind a pointer |
 
-`PhantomData<T>` also tells drop check that the struct owns a `T`. The other forms do not. On
-stable (measured on Rust 1.99.1 and 1.98.1) the difference shows in one case only: the struct has
-no `Drop` impl of its own, but another field gives it drop glue. Then a `T` with a borrow and a
-`Drop` impl must outlive the struct:
+Check ownership separately from variance and auto traits. `PhantomData<T>` models
+ownership of `T`. So does `PhantomData<Cell<T>>` because `Cell<T>` owns its value.
+Here the outer struct has no `Drop` impl, but its `String` field needs drop glue.
+Both markers require the borrow in `Loud` to stay valid until the struct drops:
 
 ```rust,compile_fail,E0597
 use std::marker::PhantomData;
@@ -201,6 +201,40 @@ fn main() {
     let _o;
     let s = String::from("x");
     _o = owns(&s); // `PhantomData<fn() -> T>` here compiles
+}
+```
+
+The nested owner rejects the same lifetime on Rust 1.100.1:
+
+```rust,compile_fail,E0597
+use std::{cell::Cell, marker::PhantomData};
+
+struct Loud<'a>(&'a str);
+impl Drop for Loud<'_> { fn drop(&mut self) { assert!(!self.0.is_empty()); } }
+struct Owns<T>(String, PhantomData<Cell<T>>);
+fn owns<'a>(_: &'a str) -> Owns<Loud<'a>> { Owns(String::new(), PhantomData) }
+
+fn main() {
+    let _owner;
+    let s = String::from("x");
+    _owner = owns(&s);
+}
+```
+
+A function pointer does not own its return value. This control accepts the shorter borrow:
+
+```rust,run
+use std::marker::PhantomData;
+
+struct Loud<'a>(&'a str);
+impl Drop for Loud<'_> { fn drop(&mut self) { assert!(!self.0.is_empty()); } }
+struct Tag<T>(String, PhantomData<fn() -> T>);
+fn tag<'a>(_: &'a str) -> Tag<Loud<'a>> { Tag(String::new(), PhantomData) }
+
+fn main() {
+    let _tag;
+    let s = String::from("x");
+    _tag = tag(&s);
 }
 ```
 

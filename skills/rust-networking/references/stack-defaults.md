@@ -3,10 +3,11 @@
 API claims were checked in 2026-09 against reqwest 0.13.5, tonic 0.14.6, rustls 0.23.45, and
 rustls-platform-verifier 0.7.0, and re-checked in 2026-11 against hyper 1.12.0, hyper-util 0.1.21,
 axum 0.8.9, and tokio 1.54.1. The two claims marked "probe" were re-run on rustc 1.99.1 with that
-2026-11 set. The tower-http rows were read in the tower-http 0.7.1 source; the compile harness
-holds tower-http 0.6.11, so no example here compiles against the 0.7 deadline layers. The
-reqwest, axum, and hyper-util blocks are type-checked against the versions above. The rustls
-block was type-checked separately against rustls 0.23.45 on rustc 1.99.1, because its
+2026-11 set. The tower-http rows use the tower-http 0.7.1 source. The
+examples do not use its 0.7 deadline layers. For current type checks, read
+the resolved versions of reqwest, axum, hyper, hyper-util and tokio in the
+compile harness `Cargo.lock`. A type check cannot reproduce a timing result.
+The rustls block was type-checked separately against rustls 0.23.45 on rustc 1.99.1, because its
 default aws-lc-rs provider does not build in every cross-target check.
 
 Contents:
@@ -239,13 +240,32 @@ where
     }
 }
 
+async fn drive(
+    conn: impl Future,
+    started: Arc<AtomicBool>,
+    deadline: tokio::time::Instant,
+) {
+    if tokio::time::Instant::now() >= deadline {
+        return; // No poll yet, so no request could have started.
+    }
+    let mut conn = std::pin::pin!(conn);
+    tokio::select! {
+        biased;
+        () = tokio::time::sleep_until(deadline) => {}
+        _ = conn.as_mut() => return,
+    }
+    if started.load(Ordering::Acquire) {
+        let _ = conn.await; // The header budget does not limit the handler.
+    }
+}
+
 async fn serve(
     listener: TcpListener,
     app: Router,
     shutdown: impl Future<Output = ()>,
     grace: Duration,
+    header_timeout: Duration,
 ) {
-    let header_timeout = Duration::from_secs(10);
     let tasks = ServerTasks::default();
     let mut builder = Builder::new(tasks.clone());
     builder
@@ -266,30 +286,30 @@ async fn serve(
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
-                // Set when the first request reaches the service, so the
-                // deadline below covers protocol detection and the first header.
+                let deadline = tokio::time::Instant::now() + header_timeout;
                 let started = Arc::new(AtomicBool::new(false));
                 let seen = Arc::clone(&started);
                 let tower = TowerToHyperService::new(app.clone());
                 let service = service_fn(move |request| {
-                    seen.store(true, Ordering::Relaxed);
-                    tower.call(request)
+                    // A connection poll can cross the deadline before dispatch.
+                    let expired = !seen.load(Ordering::Acquire)
+                        && tokio::time::Instant::now() >= deadline;
+                    let tower = tower.clone();
+                    if !expired {
+                        seen.store(true, Ordering::Release);
+                    }
+                    async move {
+                        if expired {
+                            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+                        }
+                        Ok(tower.call(request).await.unwrap_or_else(|never| match never {}))
+                    }
                 });
                 let conn = builder
                     .serve_connection_with_upgrades(TokioIo::new(stream), service)
                     .into_owned();
                 let conn = graceful.watch(conn);
-                tasks.execute(async move {
-                    let mut conn = std::pin::pin!(conn);
-                    tokio::select! {
-                        _ = conn.as_mut() => return,
-                        () = tokio::time::sleep(header_timeout) => {}
-                    }
-                    // No request yet: dropping the connection closes the socket.
-                    if started.load(Ordering::Relaxed) {
-                        let _ = conn.await;
-                    }
-                });
+                tasks.execute(drive(conn, started, deadline));
             }
         }
     }
@@ -312,9 +332,10 @@ Track any tasks the application spawns for handlers or upgrades separately.
 Keep blocking work off the async runtime. Test with a pending handler on a
 runtime that stays alive: its drop signal must arrive before `serve` returns.
 
-Measured with a 1 s header deadline (hyper-util 0.1.21, Rust 1.99.1): a client that sends zero bytes,
+Measured on the earlier loop with a 1 s header deadline (hyper-util 0.1.21, Rust 1.99.1): a client that sends zero bytes,
 `PRI`, or `GET / HT` is closed after 1.00 s, and a request whose handler takes 1.5 s still gets
-its response. The loop without the flag left the first two open. This loop has no connection limit. Add a semaphore permit per accepted connection when the contract
+its response. The loop without the flag left the first two open. The new loop also checks the deadline before the first poll and at dispatch.
+This loop has no connection limit. Add a semaphore permit per accepted connection when the contract
 sets one.
 
 ## tower-http timeouts

@@ -74,16 +74,15 @@ A published `-> &mut Vec<T>` accessor pins `Vec`: a later switch to `Box<[T]>` b
 caller (E0599). Return `&[T]` or `&mut [T]`, and name each length-changing operation as a method
 ([example](references/api-conventions.md#return-a-slice-not-the-container-type)).
 
-### Store a callback as `Box<dyn Fn>`, not `Box<dyn FnMut>`
+### Choose the callback by receiver and thread
 
 **Severity: WARNING**
 
-`impl Fn` in a field fails with `E0562`, and a `Vec<F>` cannot hold two closure types. Store
-`Box<dyn Fn(..)>`. `Box<dyn FnMut(..)>` fails `publish(&self)` with `E0596`, and the `&mut self`
-fix spreads to every caller and blocks sharing the owner behind an `Arc`. Put the mutation in the
-callback's own `Cell` or `Mutex`. Clone captured data for the implicit `'static` bound; do
-not store `Weak` callbacks, which die silently when the caller releases its `Arc`
-([example](references/argument-shapes.md#store-a-callback-as-boxdyn-fn-not-boxdyn-fnmut)).
+For `publish(&self)`, use `Box<dyn Fn(..)>`. A local callback can capture a `Cell`.
+To send an `Arc<Bus>` across threads, require `Fn(..) + Send + Sync` at registration
+and in storage. Use an atomic or `Mutex` for shared mutation. Keep `FnMut` when
+the caller provides exclusive access
+([example](references/argument-shapes.md#choose-the-callback-by-receiver-and-thread)).
 
 ### Do not store `&'a mut H` in a struct field
 
@@ -116,11 +115,10 @@ This section is the catalog's home for the `unwrap` and `expect` rule.
 - Use `.unwrap()` in tests and `examples/` only. Elsewhere, propagate with `?`.
 - Use `.expect("<invariant>")` in non-test code only for a real invariant. The message states
   what must be true: `"config validated at startup"`. `"should never fail"` states a wish.
-- State the lock-poisoning policy at every `lock()`. Write `.expect("<name> mutex poisoned")`
-  when a panic under the lock must also stop the next user. Write
-  `.unwrap_or_else(PoisonError::into_inner)` when the data stays valid after a panic mid-update.
-  A bare `.lock().unwrap()` hides the choice. `parking_lot` and `tokio::sync` mutexes do not
-  poison ([migration](references/ownership-and-concurrency-traps.md#parking_lot-and-tokio-mutexes-do-not-poison-on-panic)).
+- State the poison policy at each `lock()`. Use `.expect("<name> mutex poisoned")` to
+  stop on poison. Use `PoisonError::into_inner` only with valid data or a repair step.
+  A successful lock does not prove the invariant. Prepare the next state separately
+  and commit it in one step. See [panic probes](references/ownership-and-concurrency-traps.md#parking_lot-and-tokio-mutexes-do-not-poison-on-panic).
 - Give `panic!`, `unreachable!`, and `todo!` a reason (`unreachable!("kind {kind:?} filtered
   earlier")`), and use them only for cases the code makes impossible.
 - Return `Result` from a library path that can fail; never build control flow on a panic.

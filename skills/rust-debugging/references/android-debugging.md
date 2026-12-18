@@ -63,8 +63,10 @@ report. It gets logs from a user who cannot run `adb`. Apply the redaction rules
 Gradle, or in the run configuration does nothing.
 
 1. In an app, use the bootstrap's redacted panic record (the `rust-panic-safety` skill; a
-   `std::panic::set_hook` that logs only `info.location()`) and the symbolicated tombstone. Capture a full backtrace only in a local diagnostic build whose
-   output does not enter telemetry.
+   `std::panic::set_hook` that emits only a closed site code and numeric line
+   and column). Use the symbolicated tombstone. Check the shipped sink with a
+   panic at a known location. Reject the source name, path and payload in its
+   output. Restrict full backtraces to local builds outside telemetry.
 2. For a standalone test binary pushed to the device, the environment works:
 
    ```bash

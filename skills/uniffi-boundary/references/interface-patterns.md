@@ -155,10 +155,12 @@ exception from `Engine()`.
 
 Combine three pieces:
 
-1. A coarse method, such as `run_job(request, listener) -> Result<JobResult, EngineError>`.
+1. A coarse method, such as `run_job(request, listener, cancellation) -> Result<JobResult, EngineError>`.
 2. A foreign callback trait. The minimal crate at the top of this file has the full
    `ProgressListener` pattern.
-3. A job handle returned by reservation. The platform calls `handle.cancel_job()` from
+3. A job handle returned by reservation. Pass it to the worker. Check it with
+   the id at registration and release, so an expired launch cannot claim a new job.
+   The platform calls `handle.cancel_job()` from
    another thread while `run_job` blocks. The method stores directly to this job's atomic flag.
 
 The `ffi-error-progress-cancel` skill owns the job registry design: reservation before launch,

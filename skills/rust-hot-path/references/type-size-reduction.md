@@ -255,8 +255,8 @@ conversion does not reallocate.
 
 ### The conversion is not always free
 
-`Vec::into_boxed_slice` calls `shrink_to_fit` when capacity exceeds length. That issues a
-`realloc`, and a `realloc` does not always move the buffer. Measured with a `Vec<u32>` at length 3
+`Vec::into_boxed_slice` removes excess capacity. This can issue a
+`realloc`. The address can stay the same. Measured with a `Vec<u32>` at length 3
 on aarch64-apple-darwin, against the system malloc:
 
 | Capacity before the call | Data pointer |

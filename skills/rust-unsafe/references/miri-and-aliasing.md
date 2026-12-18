@@ -343,7 +343,7 @@ Steps 2 to 4 of "Verify an unsafe change" in `SKILL.md`, in full:
    then `MIRIFLAGS="-Zmiri-tree-borrows"` as a second opinion. Tree Borrows is more permissive
    and more experimental, so never use it to excuse a default-model failure. Add
    `-Zmiri-symbolic-alignment-check` for reads through a cast byte pointer,
-   `-Zmiri-strict-provenance` for code that does not deliberately expose provenance, and
+   `-Zmiri-strict-provenance` except for unsupported integer-to-pointer reconstruction, and
    `-Zmiri-many-seeds` for threads or a manual `Send` or `Sync` impl (one seed explores one
    schedule).
 4. FFI code that Miri cannot execute: mark the test `#[cfg_attr(miri, ignore)]` and cover the

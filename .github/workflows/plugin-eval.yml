@@ -240,4 +240,26 @@ jobs:
                          for case in cases for arm in ("with", "without"))):
               print("Incomplete evaluation: every case must finish its configured runs in both arms.")
               raise SystemExit(1)
+          print("\n| Expected Skill calls | With plugin | Without plugin |")
+          print("| --- | ---: | ---: |")
+          missed = []
+          for case in cases:
+              counts = []
+              for arm in ("with", "without"):
+                  verdicts = []
+                  for run in case["arms"][arm]:
+                      indicators = [g.get("passed") for g in run.get("graders", [])
+                                    if g.get("name") == "skill-fired"]
+                      if len(indicators) > 1 or (indicators and type(indicators[0]) is not bool):
+                          raise SystemExit(f"Invalid skill-fired verdict in {case['name']} ({arm})")
+                      if indicators:
+                          verdicts.append(indicators[0])
+                  total = len(case["arms"][arm])
+                  counts.append(f"{sum(verdicts)}/{total}" if len(verdicts) == total else "unavailable")
+                  if arm == "with" and (len(verdicts) != total or not any(verdicts)):
+                      missed.append(case["name"])
+              print(f"| {case['name']} | {counts[0]} | {counts[1]} |")
+          if missed and os.environ["SUITE"] == "plugin":
+              print("Missing skill-fired evidence or no expected call in: " + ", ".join(missed))
+              raise SystemExit(1)
           PY

@@ -73,9 +73,9 @@ The gates are green. Then review what they cannot see:
 - [ ] Each field value is safe, not only its name. No correlation identifier
       is derived from a forbidden value.
 - [ ] The instrumented entry point is the one the boundary actually calls.
-- [ ] One bootstrap path installs: `set_global_default`, then
-      `LogTracer::init()`. A library never calls `init()` or `try_init()`: in
-      `JNI_OnLoad` or an FFI init export it panics on a second install.
+- [ ] Only the bootstrap calls `set_global_default`, then `LogTracer::init()`.
+      On a second install, `try_init()` returns `Err`. Both `init()` and
+      `try_init().unwrap()` panic. Keep these calls out of FFI exports.
 - [ ] An embedded sink record holds only declared fields, no message. The
       queue is bounded, drops the oldest, and counts the drop in the snapshot.
 - [ ] The determinism test passes: one operation runs twice in one process,

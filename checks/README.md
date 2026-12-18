@@ -265,6 +265,24 @@ RUSTSEC-2026-0292, so the harness requires `imbl = "7.0.2"`. `test_analyze.py` c
 `imbl` release without it, or replace the example and record the coverage
 change.
 
+## Executable skill regressions
+
+The full command runs `python3 checks/test_skill_examples.py`. It uses Python
+3.11+ and local SQLite files for two-connection migration and commit tests.
+It runs the release ref check without authentication or publication. It extracts
+the panic hook, Tokio, HTTP, tracing, JNI and UniFFI examples from the skills.
+It tests the hook in a separate process and uses a temporary Cargo package
+with a subset of the harness lock for the other examples. A loopback listener
+checks silent peers, incomplete headers and a slow handler. The FFI tests
+cover Rust error paths only.
+
+For the mobile archive checks, use macOS with Xcode, the iOS Simulator SDK
+and the Android NDK. Set `NDK_BIN` to the NDK directory that contains
+`aarch64-linux-android28-clang` and `llvm-readelf`. Run
+`python3 checks/platform-workflows/test_mobile_archives.py` separately.
+It builds both simulator architectures and Android ELF files. It runs the
+published Bash checks against valid and defective artifacts. No device boots.
+
 ## Release and platform fixtures
 
 `release_regressions.py` runs small real workspaces against the old and current

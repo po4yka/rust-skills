@@ -95,10 +95,13 @@ Choose and document one policy:
 
 ## Feature unification changes output between test and binary
 
-Normal-dependency features unify across every package that one command builds. A dev-dependency
+With resolver 2 and 3, normal target dependencies on the same package share features.
+The build script can use a different set. A dev-dependency
 turns a feature on only in builds that compile tests, examples, or benches. Measured: a
 dev-dependency with `preserve_order` made `cargo test` print `{"b":1,"a":2}`, and the binary
-printed `{"a":2,"b":1}`. The `cargo-workflows` skill, when it is installed, has the resolver
+printed `{"a":2,"b":1}`. Compare a build script, binary, test and example
+that serialize the same map. Inspect `cargo tree --locked -e features -i serde_json`
+for the source of the feature. The `cargo-workflows` skill, when it is installed, has the resolver
 rules.
 
 ## Authoritative references

@@ -64,7 +64,8 @@ Once before commit, run the workspace gate:
 cargo metadata --locked --no-deps --format-version 1     # inventory changed as intended
 cargo tree --locked --workspace --all-features -i <foundation-crate> --target all   # who now depends on the shared crate
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo deny --config deny.toml --locked check     # cargo-deny 0.20.0 or later
+cargo deny --version    # require cargo-deny 0.20.0 or later
+cargo deny --config deny.toml --locked check
 ```
 
 Then compare the edge list with the layer table. Every `[normal]` and `[build]` edge must point
@@ -159,8 +160,10 @@ member. The traps:
   exists. Add a missing line by hand.
 - Cargo never writes the `[workspace.dependencies]` entry. Add
   `<name> = { path = "crates/<name>" }`, with a `version` only when the policy needs one.
-- Every `--locked` command fails until `cargo metadata --format-version 1 > /dev/null` records
-  the member in `Cargo.lock`.
+- `cargo metadata --locked --no-deps --format-version 1` lists members even with a
+  stale lockfile. Omit `--no-deps` to check resolution. After a deliberate manifest
+  change, run `cargo metadata --format-version 1 > /dev/null` and review `Cargo.lock`.
+  Then run `cargo metadata --locked --format-version 1 > /dev/null`.
 - Put `#![forbid(unsafe_code)]` in `src/lib.rs` unless the crate has hand-written `unsafe`,
   including an `#[unsafe(no_mangle)]` export.
 

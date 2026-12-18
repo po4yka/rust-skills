@@ -21,12 +21,15 @@ Contents:
 ## The guard pattern: hand-rolled C ABI
 
 `SKILL.md` gives the rules; this is the reference shape. It returns a status code and reserves
-one code for a caught panic:
+one code for a caught panic. This renderer writes a byte ramp into scratch
+storage. A failure can leave a partial result. Read the buffer only on success.
+For an unchanged-on-error contract, stage the output in private storage first.
 
-```rust
+```rust,run
+use std::mem::MaybeUninit;
+
 pub const OK: i32 = 0;
 pub const ERR_INVALID_INPUT: i32 = -1;
-pub const ERR_IO: i32 = -2;
 pub const ERR_PANIC: i32 = -99;
 
 fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
@@ -37,9 +40,18 @@ fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
     }
 }
 
+fn render_into(buf: &mut [MaybeUninit<u8>]) -> Result<(), std::num::TryFromIntError> {
+    for (i, byte) in buf.iter_mut().enumerate() {
+        byte.write(u8::try_from(i)?);
+    }
+    Ok(())
+}
+
 /// # Safety
-/// `ptr` must be non-null, aligned, writable for `len` bytes, and unaliased for
-/// this call. `len` must not exceed `isize::MAX`.
+/// Null and excessive lengths are rejected. Otherwise provide exclusive access
+/// to `len` writable bytes in one live allocation for this call. The range must
+/// not wrap. For zero length use a non-null, byte-aligned pointer. The bytes
+/// can be uninitialized on entry. Only OK guarantees all bytes are initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lib_render(ptr: *mut u8, len: usize) -> i32 {
     if ptr.is_null() || len > isize::MAX as usize {
@@ -47,18 +59,37 @@ pub unsafe extern "C" fn lib_render(ptr: *mut u8, len: usize) -> i32 {
     }
     let result = std::panic::catch_unwind(|| {
         // SAFETY: the caller guarantees the contract above.
-        let buf = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+        let buf = unsafe { std::slice::from_raw_parts_mut(ptr.cast::<MaybeUninit<u8>>(), len) };
         render_into(buf)
     });
     match result {
         Ok(Ok(())) => OK,
-        Ok(Err(Error::InvalidInput)) => ERR_INVALID_INPUT,
-        Ok(Err(Error::Io(_))) => ERR_IO,
+        Ok(Err(_)) => ERR_INVALID_INPUT,
         Err(payload) => {
             discard_panic_payload(payload);
             ERR_PANIC
         }
     }
+}
+
+fn main() {
+    let mut buf = [MaybeUninit::<u8>::uninit(); 3];
+    let ptr = buf.as_mut_ptr().cast::<u8>();
+    // SAFETY: Each accepted range fits the exclusive array. Null is rejected.
+    unsafe {
+        assert_eq!(lib_render(std::ptr::null_mut(), 0), ERR_INVALID_INPUT);
+        assert_eq!(lib_render(ptr, 0), OK);
+        assert_eq!(lib_render(ptr, buf.len()), OK);
+        // OK confirms that every element was written.
+        assert_eq!(buf.map(|b| b.assume_init()), [0, 1, 2]);
+    }
+    let mut scratch = [0xff_u8; 257];
+    // SAFETY: The full array is live and exclusive. The test initialized it
+    // first so it can inspect a partial write without reading invalid bytes.
+    let status = unsafe { lib_render(scratch.as_mut_ptr(), scratch.len()) };
+    assert_eq!(status, ERR_INVALID_INPUT);
+    assert_eq!(scratch[0], 0);
+    assert_eq!(scratch[256], 0xff);
 }
 ```
 
@@ -104,7 +135,7 @@ double-panic path, where safe destruction is no longer available.
 |---|---|---|
 | C ABI, returns a scalar | `catch_unwind` in the `extern` body | A reserved negative status code |
 | C ABI, returns a pointer or handle | `catch_unwind` in the `extern` body | Null, plus a last-error slot |
-| C ABI, writes through out-params | `catch_unwind` in the `extern` body | A status code; out-params untouched |
+| C ABI, publishes a scalar out-parameter | `catch_unwind` in the `extern` body | A status code and unchanged output |
 | JNI method | `with_env` + `resolve`, or `catch_unwind` (see `jni-boundary.md`) | A thrown exception and a neutral return value |
 | UniFFI `#[uniffi::export]` | Generated scaffolding | Kotlin: `InternalException` with the panic text. Swift: an internal error from a throwing export; an uncatchable fatal error from a non-throwing export |
 | Rust callback that foreign code invokes | `catch_unwind` in the callback body | A status code, or a recorded flag |
@@ -224,17 +255,38 @@ A destructor that panics twice — once in the value, once in the guard — stil
 
 ## Out-parameters
 
-Write the out-param only on the success path. A caller that sees a non-zero status must be
-able to trust that its buffer is unchanged.
+Publish the measured length only on success. On error the scalar stays unchanged.
 
-```rust
+```rust,run
+#[repr(i32)]
+pub enum Status {
+    Ok = 0,
+    InvalidInput = -1,
+    Panic = -99,
+}
+pub enum Error {
+    InvalidInput,
+}
+fn measure(bytes: &[u8]) -> std::result::Result<usize, Error> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidInput)?;
+    Ok(text.chars().count())
+}
+fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
+    let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)));
+    if let Err(payload) = second {
+        let _leaked = std::mem::ManuallyDrop::new(payload);
+    }
+}
+
 /// # Safety
-/// `input` must be non-null and valid for reads of `len` bytes, including when
-/// `len` is zero, and `len` must not exceed `isize::MAX`. `out_len` must be
-/// non-null and writable for one `usize`.
+/// Null pointers, a misaligned output and excessive lengths are rejected.
+/// Otherwise provide a non-wrapping range of `len` initialized bytes in one
+/// live allocation. Keep it immutable for this call. Use a non-null input even
+/// for length zero. Give exclusive access to one separate, aligned, writable
+/// `usize` at `out_len` for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lib_measure(input: *const u8, len: usize, out_len: *mut usize) -> i32 {
-    if input.is_null() || out_len.is_null() || len > isize::MAX as usize {
+    if input.is_null() || out_len.is_null() || !out_len.is_aligned() || len > isize::MAX as usize {
         return Status::InvalidInput as i32;
     }
     let result = std::panic::catch_unwind(|| {
@@ -253,6 +305,26 @@ pub unsafe extern "C" fn lib_measure(input: *const u8, len: usize, out_len: *mut
             discard_panic_payload(payload);
             Status::Panic as i32
         }
+    }
+}
+
+fn main() {
+    let mut out = 99_usize;
+    let bad = [0xff_u8];
+    // SAFETY: These inputs are live, immutable, and disjoint from out.
+    // The deliberately misaligned pointer is rejected before any access.
+    unsafe {
+        assert_eq!(lib_measure(bad.as_ptr(), 1, &mut out), Status::InvalidInput as i32);
+        assert_eq!(out, 99);
+        if align_of::<usize>() > 1 {
+            let misaligned = (&raw mut out).byte_add(1);
+            assert_eq!(lib_measure(bad.as_ptr(), 0, misaligned), Status::InvalidInput as i32);
+            assert_eq!(out, 99);
+        }
+        assert_eq!(lib_measure(bad.as_ptr(), 0, &mut out), Status::Ok as i32);
+        assert_eq!(out, 0);
+        assert_eq!(lib_measure("é".as_ptr(), 2, &mut out), Status::Ok as i32);
+        assert_eq!(out, 1);
     }
 }
 ```
@@ -367,7 +439,50 @@ and `CancellationError` in Swift, never to a domain error.
 
 ## Async work behind a synchronous boundary
 
+This test session injects a panic at either side of a Tokio join. Use a synchronous
+`#[test]` so the test can drive and drop its own runtime. With Tokio's `rt`
+feature, run `cargo test --locked rejects_poisoned_session`.
+
 ```rust
+#[repr(i32)]
+pub enum Status {
+    Ok = 0,
+    InvalidInput = -1,
+    Panic = -99,
+}
+pub enum SessionError {
+    TaskPanicked,
+    Cancelled,
+}
+pub struct Session {
+    runtime: tokio::runtime::Runtime,
+    poisoned: std::sync::atomic::AtomicBool,
+    runs: std::cell::Cell<usize>,
+    panic_in_child: bool,
+}
+impl Session {
+    async fn run(&self) -> std::result::Result<(), SessionError> {
+        self.runs.set(self.runs.get() + 1);
+        if !self.panic_in_child {
+            panic!("root future");
+        }
+        match tokio::spawn(async { panic!("child task") }).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.is_panic() => {
+                discard_panic_payload(err.into_panic());
+                Err(SessionError::TaskPanicked)
+            }
+            Err(_) => Err(SessionError::Cancelled),
+        }
+    }
+}
+fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
+    let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)));
+    if let Err(payload) = second {
+        let _leaked = std::mem::ManuallyDrop::new(payload);
+    }
+}
+
 /// # Safety
 /// `handle` must be a non-null, live, exclusively borrowed `Session` pointer
 /// for the duration of the call.
@@ -376,19 +491,16 @@ pub unsafe extern "C" fn lib_run_blocking(handle: *mut Session) -> i32 {
     if handle.is_null() {
         return Status::InvalidInput as i32;
     }
+    // SAFETY: The caller keeps the session live and exclusive for this call.
+    let session = unsafe { &mut *handle };
+    // Relaxed suffices. Calls are serialized and the flag publishes no other data.
+    if session.poisoned.load(std::sync::atomic::Ordering::Relaxed) {
+        return Status::Panic as i32;
+    }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: the caller owns `handle` for the duration of this call.
-        let session = unsafe { &mut *handle };
         session.runtime.block_on(session.run())
     }));
-    let poison = || {
-        // SAFETY: the entry-point contract keeps `handle` live for this call.
-        // The independent atomic does not inspect potentially torn state.
-        // Relaxed: the flag publishes no other write; a reader only fails fast.
-        unsafe { &*handle }
-            .poisoned
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    };
+    let poison = || session.poisoned.store(true, std::sync::atomic::Ordering::Relaxed);
     match result {
         Ok(Ok(())) => Status::Ok as i32,
         Ok(Err(SessionError::TaskPanicked)) => {
@@ -403,6 +515,28 @@ pub unsafe extern "C" fn lib_run_blocking(handle: *mut Session) -> i32 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_poisoned_session() {
+        for panic_in_child in [false, true] {
+            let mut session = Session {
+                runtime: tokio::runtime::Builder::new_current_thread().build().unwrap(),
+                poisoned: false.into(),
+                runs: 0.into(),
+                panic_in_child,
+            };
+            for _ in 0..2 {
+                // SAFETY: The test owns the session and makes serial calls.
+                assert_eq!(unsafe { lib_run_blocking(&mut session) }, Status::Panic as i32);
+                assert_eq!(session.runs.get(), 1);
+            }
+        }
+    }
+}
 ```
 
 Two distinct failure paths exist here:
@@ -412,19 +546,6 @@ Two distinct failure paths exist here:
    point. The `run()` body must check every handle it keeps, dispose of the
    payload through the guarded helper, and return `SessionError::TaskPanicked`
    so the entry point poisons the session.
-
-The join-point check inside `run()`:
-
-```rust
-match handle.await {
-    Ok(value) => Ok(value),
-    Err(err) if err.is_panic() => {
-        discard_panic_payload(err.into_panic());
-        Err(SessionError::TaskPanicked)
-    }
-    Err(_) => Err(SessionError::Cancelled),
-}
-```
 
 A `std::thread` handle works the same way: `join()` returns `Err(payload)`. Discard the payload
 after you classify the result as a fatal internal error. A detached task whose `JoinHandle` you

@@ -129,7 +129,7 @@ guarantee.
   service before the screen ends.
 - For work that must survive process death, persist the input and a restart
   marker. Resume or restart it in a later process.
-- Write output to a temporary path and rename it on success. A killed process
+- Stage files outside all output paths on the same volume. Rename on success. A killed process
   must not leave a partial file that looks complete.
 - Treat the platform deadline as a cancel request. Do not report success until
   Rust commits the final output.

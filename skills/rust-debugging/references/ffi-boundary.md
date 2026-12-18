@@ -12,6 +12,56 @@ and the symbolicated backtrace has `core::panicking::panic_cannot_unwind` above 
 
 ## What the foreign side sees from UniFFI
 
+Match the generated bindings to the loaded library. Check versions and API
+checksums. Use an entry counter in a test export. Compare three calls with
+the same bindings and the unwind profile.
+
+1. Supply an argument that fails `try_lift`. If the error cannot convert to
+   the declared type, the caller can get an internal error with zero entries.
+2. Pass valid arguments and return a declared error. Expect one more entry
+   and the matching foreign error.
+3. Trigger a panic after entry. Expect one more entry and an unexpected error.
+   Run a fatal Swift path or an abort build in a child process. An abort does
+   not return a UniFFI status.
+
+This UniFFI 0.33 test exercises the Rust status path.
+Run `cargo test --locked unexpected_status` with unwinding enabled.
+The test checks entry and consumes the
+returned error buffer. Check the generated foreign exceptions separately.
+
+```rust
+#[test]
+fn unexpected_status() {
+    use std::mem::ManuallyDrop;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use uniffi::{Lift, LiftArgsError, LowerReturn, RustCallStatus, RustCallStatusCode, rust_call};
+
+    struct Tag;
+    let entries = AtomicUsize::new(0);
+    for (raw, count) in [(2_i8, 0), (1, 1)] {
+        let mut status = RustCallStatus::default();
+        let _: i8 = rust_call(&mut status, || {
+            let flag = match <bool as Lift<Tag>>::try_lift(raw) {
+                Ok(value) => value,
+                Err(error) => return <i8 as LowerReturn<Tag>>::handle_failed_lift(
+                    LiftArgsError { arg_name: "flag", error }
+                ),
+            };
+            entries.fetch_add(1, Ordering::Relaxed);
+            assert!(!flag, "body panic");
+            Ok(1)
+        });
+        assert_eq!(entries.load(Ordering::Relaxed), count);
+        assert_eq!(status.code, RustCallStatusCode::UnexpectedError);
+        let buffer = ManuallyDrop::into_inner(status.error_buf);
+        let message = <String as Lift<Tag>>::try_lift(buffer).unwrap();
+        assert!(!message.is_empty());
+    }
+}
+```
+
+The table assumes that conversion succeeds and the panic can unwind.
+
 | Rust value | Kotlin | Swift |
 |---|---|---|
 | `Ok(v)` | the return value | the return value |

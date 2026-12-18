@@ -7,7 +7,7 @@ license: BSD-3-Clause
 # Rust copy-on-write
 
 Every number below was measured on rustc 1.98.1, aarch64-apple-darwin, release profile.
-Allocation counts repeat exactly across runs; times do not. Re-measure on your target.
+Counts depend on the input, allocator and build. Measure on the target.
 
 ## Route the decision to a section
 
@@ -31,7 +31,7 @@ Allocation counts repeat exactly across runs; times do not. Re-measure on your t
 | No `Cow` names an owned type | `cargo clippy` (`clippy::owned_cow`) plus the grep in [that section](#the-cow-parameter-is-the-borrowed-half) | Anything about custom `ToOwned` types. Anything about public items, unless `clippy.toml` sets `avoid-breaking-exported-api = false`; the grep covers them |
 | No `to_mut()` runs before a `&self` method | The grep in [that section](#to_mut-is-for-mut-self-methods-only), then a read of each hit | That each `to_mut()` sits inside the branch that writes |
 | A `Borrow<X>` key finds its entries | The `hash_one` test in [references/borrow-and-toowned.md](references/borrow-and-toowned.md), then a `get` through the borrowed form | A correct contract, from a `get` test alone: it passes about 1 run in 150 with a broken contract |
-| The collection crate's resolved tree is clean | `cargo deny --config deny.toml --locked check advisories` with `unsound = "all"` in `deny.toml`, or `cargo audit --deny warnings`, on the lockfile | A clean tree, if you drop the setting: the defaults miss a transitive unsound advisory ([references/persistent-collections.md](references/persistent-collections.md) has the case). A failure does not prove that your code reaches the flagged API |
+| Advisory policy | Check `cargo deny --version`. For 0.20.0+ use `cargo deny --config deny.toml --locked check advisories` with `unsound = "all"`, or `cargo audit --deny warnings` | A parse error gives no result. Defaults miss transitive unsoundness. See [the example](references/persistent-collections.md). |
 
 ## Measure before you decide
 
@@ -42,22 +42,16 @@ counts. `dhat` gives the same counts (the `rust-performance` skill, when it is i
 
 ## `Cow` in return position
 
-`Cow<'_, str>` pays only on the branch that changes the data. Over 1000 paths with a 5% rewrite
-rate it makes 50 allocations, against 1000 for `String`; a caller that writes `.into_owned()`
-puts all 1000 back. [references/cow-signatures.md](references/cow-signatures.md)
-has the measurement and a runnable example.
+On 1000 nonempty paths with 5% rewrites, `Cow<'_, str>` used 50 allocations.
+`String` used 1000. Calling `into_owned()` on each result brought the count
+back to 1000. See [references/cow-signatures.md](references/cow-signatures.md)
+for the input and the probe.
 
-The rule: `Cow` in return position wins **only when the caller can hold the borrow**. A call
-site that writes `.into_owned()` or `.to_string()` returns the count to the `String` figure, and
-the `Cow` is a branch plus a lifetime parameter for nothing.
-
-`into_owned()` costs 0 allocations on a `Cow::Owned` and 1 on a `Cow::Borrowed`. Call it once
-at the boundary where the source buffer dies, not inside the loop that produced the `Cow`.
-
-Two checks before you convert a signature:
-
-- **Measure the branch split.** `Cow` allocates (rate x N) times, `String` always N.
-- **Read the call sites.** One `.into_owned()` in the only caller cancels the whole change.
+Measure how often callers can retain the borrow. `into_owned()` moves an
+owned value. On a borrow it calls `ToOwned::to_owned`. An empty string can
+produce an empty `String` without allocating. Custom implementations can
+have different costs. Check for `.to_string()` too. Delay the conversion
+until the result must outlive its source.
 
 ## `Cow` in argument position
 
@@ -166,9 +160,9 @@ the `rpds::Vector::new()` `!Send` trap, the advisory check, and the review check
 
 | Situation | Use instead |
 | --- | --- |
-| The value never changes after construction, and many owners read it | `Arc<str>`, `Arc<[T]>`. Clone is 0 allocations, 16 bytes on the stack |
+| The value never changes after construction, and many owners read it | `Arc<str>`, `Arc<[T]>`. A clone shares the allocation. Measure `size_of::<Arc<str>>()` on the target |
 | One owner mutates, others may hold a stale clone | `Arc::make_mut`, also on `Arc<str>` and `Arc<[T]>` when the length stays fixed |
-| The modification rate is above 50% | Plain `String` or `Vec<T>`. The `Cow` saves under half the allocations, and costs a branch and a lifetime parameter |
+| Most inputs change | Compare plain `String` or `Vec<T>` with `Cow` on the real distribution |
 | The value is indexed in a loop | `Vec<T>`, cloned. 45x to 89x cheaper per read |
 | The struct must be `'static` and cross a task boundary | Owned fields, or `Cow<'static, str>` when most values are literals. A `Cow<'a, str>` that borrows a parse buffer cannot be `'static` |
 

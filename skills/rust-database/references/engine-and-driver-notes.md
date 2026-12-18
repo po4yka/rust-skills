@@ -74,8 +74,19 @@ DROP INDEX CONCURRENTLY index_name;
 
 ## SQLite
 
-- `SQLITE_BUSY` means another connection holds a conflicting lock. Retry the
-  complete transaction.
+- Classify `SQLITE_BUSY` by phase. Retry a blocked `BEGIN IMMEDIATE` within
+  the deadline if no transaction started. After a statement failure or
+  `SQLITE_BUSY_SNAPSHOT`, confirm rollback before you repeat the transaction.
+- When another reader blocks an explicit `COMMIT`, SQLite keeps the transaction
+  open. Retry only `COMMIT` on that connection within the remaining budget.
+  Check `sqlite3_get_autocommit` or the driver equivalent first. Some drivers
+  consume the transaction handle or start a rollback on error. In that case
+  confirm rollback before replay. Discard an unusable connection. Reconcile an
+  unknown result by operation ID.
+- Test with two connections in rollback journal mode and a zero busy timeout.
+  Hold a read transaction. Update a counter on the writer. Require `SQLITE_BUSY`
+  at commit and check that the writer still sees one increment. Release the
+  reader. Commit again and check the stored counter from the reader.
 - `SQLITE_LOCKED` means a conflict inside the same connection. It points to a
   code defect, such as an unfinished statement, not to contention.
 - With shared cache, `SQLITE_LOCKED_SHAREDCACHE` is contention between

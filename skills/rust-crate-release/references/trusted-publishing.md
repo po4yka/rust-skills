@@ -37,6 +37,7 @@ name: Publish to crates.io
 on:
   push:
     tags: ['v*']
+  workflow_dispatch: {}
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -52,13 +53,13 @@ jobs:
         run: |
           version="$(cargo metadata --locked --format-version 1 --no-deps \
             | jq -r '.packages[] | select(.name == "<package>") | .version')"
-          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
-            echo "tag $GITHUB_REF_NAME does not match <package> $version" >&2
+          if [ -z "$version" ] || [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "expected the release tag for <package> $version" >&2
             exit 1
           fi
       - uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
         id: auth
-      - run: cargo publish --locked -p <package>
+      - run: cargo publish --locked --registry crates-io -p <package>
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 ```
@@ -67,7 +68,10 @@ jobs:
 - Add required reviewers to the `release` environment, and enter the same environment name in the
   crate settings. The environment then gates each publish.
 - Start the job from a tag push or a manual dispatch. Limit the tag pattern to release tags. Run a
-  manual dispatch on the tag ref: the version check fails on a branch name.
+  manual dispatch on the tag ref. Check the full `GITHUB_REF` before authentication.
+  A branch and a tag can have the same `GITHUB_REF_NAME`. Test the check alone
+  with `refs/heads/1.2.3`, `refs/heads/v1.2.3` and `refs/tags/v1.2.3`.
+  For version 1.2.3, only the tag can pass.
 - Set `persist-credentials: false` on the checkout. Otherwise the checkout leaves the `GITHUB_TOKEN`
   in the git configuration, where a build script that `cargo publish` verifies can read it.
 - Do not restore or save a shared build cache in the publish job. A job that can write a cache
@@ -97,7 +101,7 @@ upper case, with `-` as `_`), or use the credential provider that the registry d
 | Pins | Every `uses:` has a 40-character SHA and a version comment |
 | Environment | The job environment matches the crate settings and has required reviewers |
 | Publisher | The crate settings list this repository, this workflow file, and this environment |
-| Command | `cargo publish --locked -p <package>`, with no `--allow-dirty` or `--no-verify` |
+| Command | `cargo publish --locked --registry crates-io -p <package>`, with no `--allow-dirty` or `--no-verify` |
 | Version | The checkout has `persist-credentials: false`, and a step fails when the tag differs from the package version |
 
 After the job, read its log, then confirm the version with

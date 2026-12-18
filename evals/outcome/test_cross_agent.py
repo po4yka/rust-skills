@@ -150,38 +150,64 @@ class Normalize(unittest.TestCase):
     def test_codex_prefers_the_last_message_file(self):
         self.assertEqual(ca.normalize_codex(CODEX_EVENTS, "From the file.")["final"], "From the file.")
 
-    def test_skill_loads_are_found_for_both_agents(self):
-        names = {"rust-tdd", "memory-model"}
-        self.assertEqual(ca.skills_loaded(ca.normalize_claude(CLAUDE_EVENTS)["actions"], names), ["rust-tdd"])
-        self.assertEqual(ca.skills_loaded(ca.normalize_codex(CODEX_EVENTS, "")["actions"], names), ["rust-tdd"])
-
+    def test_skill_calls_and_visible_body_reads_are_separate(self):
+        catalog = ca.ROOT / "skills"
+        access = ca.skill_access(ca.normalize_claude(CLAUDE_EVENTS)["actions"], catalog)
+        self.assertEqual(access["invoked"], ["rust-tdd"])
+        self.assertEqual(access["read"], [])
+        actions = ca.normalize_codex(CODEX_EVENTS, "")["actions"]
+        self.assertEqual(ca.skill_access(actions, catalog)["partial"], ["rust-tdd"])
+        actions[0]["output"] = (catalog / "rust-tdd/SKILL.md").read_text()
+        self.assertEqual(ca.skill_access(actions, catalog)["read"], ["rust-tdd"])
 
     def test_only_confirmed_file_reads_count(self):
-        path = "/run/home/.agents/skills/rust-tdd/references/steps.md"
-        names = {"rust-tdd"}
-        for cmd, output, code, expected in (
-            (f"cat {path}", "no such file", 1, []),
-            (f"cat {path}", "pending", None, []),
-            (f"test -f {path}", "", 0, []),
-            (f"ls {path}", path, 0, []),
-            (f"echo cat {path}", path, 0, []),
-            (f"cat /other && echo {path}", path, 0, []),
-            (f"sed -n '1,20p' '{path}'", "One instruction.", 0, ["rust-tdd"]),
-        ):
-            with self.subTest(command=cmd, code=code):
-                event = {"type": "item.completed", "item": {"type": "command_execution", "command": cmd,
-                         "aggregated_output": output, "exit_code": code}}
-                self.assertEqual(ca.skills_loaded(ca.normalize_codex([event], "")["actions"], names), expected)
-        for tool, data in (("Skill", {"skill": "rust-tdd"}), ("Read", {"file_path": path})):
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog = pathlib.Path(tmp) / "skills"
+            first = catalog / "rust-a/SKILL.md"
+            second = catalog / "rust-b/references/steps.md"
+            first.parent.mkdir(parents=True)
+            second.parent.mkdir(parents=True)
+            second.parents[1].joinpath("SKILL.md").touch()
+            first.write_text("---\nname: rust-a\n---\n# Method\nRun the failing test.\n")
+            second.write_text("# Steps\nRead the whole file.\n")
+            for command, expected in (
+                (f"head -1 {first}", []), (f"head -3 {first}", []),
+                (f"cat {first}", ["rust-a"]), (f"nl -ba {first}", ["rust-a"]),
+                (f"cat {first} {second}", ["rust-a", "rust-b"]),
+                (f"cat {first} {second} | head -5", ["rust-a"]),
+                (f"cat {first} | head -1", []),
+                (f"sed -n '1,20p' '{second}'", ["rust-b"]),
+                (f"test -f {first}", []), (f"ls {first}", []),
+                (f"echo cat {first}", []), (f"cat {first} && echo {second}", []),
+            ):
+                with self.subTest(command=command):
+                    output = subprocess.check_output(command, shell=True, text=True)
+                    event = {"type": "item.completed", "item": {"type": "command_execution",
+                             "command": command, "aggregated_output": output, "exit_code": 0}}
+                    actions = ca.normalize_codex([event], "")["actions"]
+                    self.assertEqual(ca.skill_access(actions, catalog)["read"], expected)
+            for status in (None, 1):
+                event["item"].update(command=f"cat {first}", aggregated_output=first.read_text(), exit_code=status)
+                evidence = ca.skill_access(ca.normalize_codex([event], "")["actions"], catalog)
+                self.assertEqual(evidence["read"], [])
+                self.assertEqual(evidence["unknown"], ["rust-a"])
+
+    def test_native_read_needs_success_and_matching_content(self):
+        catalog = ca.ROOT / "skills"
+        path = catalog / "rust-tdd/SKILL.md"
+        for tool, data in (("Skill", {"skill": "rust-tdd"}), ("Read", {"file_path": str(path)})):
             use = {"type": "assistant", "message": {"content": [
                    {"type": "tool_use", "name": tool, "input": data, "id": "t1"}]}}
             for error in (None, False, True):
-                events = [use]
-                if error is not None:
-                    events.append({"type": "user", "message": {"content": [
-                                  {"type": "tool_result", "tool_use_id": "t1", "is_error": error}]}})
-                self.assertEqual(ca.skills_loaded(ca.normalize_claude(events)["actions"], names),
-                                 ["rust-tdd"] if error is False else [])
+                for content in ("", "---", path.read_text()):
+                    events = [use]
+                    if error is not None:
+                        events.append({"type": "user", "message": {"content": [
+                            {"type": "tool_result", "tool_use_id": "t1", "is_error": error, "content": content}]}})
+                    evidence = ca.skill_access(ca.normalize_claude(events)["actions"], catalog)
+                    self.assertEqual(evidence["invoked"], ["rust-tdd"] if tool == "Skill" and error is False else [])
+                    read = tool == "Read" and error is False and content == path.read_text()
+                    self.assertEqual(evidence["read"], ["rust-tdd"] if read else [])
 
 
 class Blinding(unittest.TestCase):

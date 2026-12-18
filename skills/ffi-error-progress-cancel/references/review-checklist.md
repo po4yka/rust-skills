@@ -35,6 +35,9 @@ item that the change touches.
       A failed Rust launch releases the reservation, and a TTL reaps abandoned
       ones.
       The returned handle can cancel before launch without accessing the registry.
+      A late start or release cannot affect another reservation with the same id.
+- [ ] Jobs stage files outside all output paths. An output name equal to a
+      staging file name cannot change another job's result.
 - [ ] `cancel_job` and the registry `release` cannot panic, including after lock
       poison.
 - [ ] Kotlin uses `awaitClose`. Swift installs `onTermination` before launch and

@@ -38,7 +38,8 @@ deadlock-victim error.
 ## Retry codes by engine
 
 Retryable examples: PostgreSQL SQLSTATE `40001` and `40P01`, MySQL error `1213`
-(SQLSTATE `40001`), and SQLite `SQLITE_BUSY`.
+(SQLSTATE `40001`). For SQLite `SQLITE_BUSY`, check the phase and transaction
+state first. Follow the [SQLite rules](engine-and-driver-notes.md#sqlite).
 
 Report a confirmed lock-wait timeout (for example MySQL `1205`) by default.
 In PostgreSQL, `55P03` also covers an immediate `NOWAIT` refusal. Classify it

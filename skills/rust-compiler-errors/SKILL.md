@@ -66,7 +66,7 @@ what would owning it cost?
 | E0521 | borrowed data escapes outside of function | A borrowed parameter reaches a `'static` bound | Pass an `Arc` or owned data, or use `thread::scope` |
 | E0310 | the parameter type `T` may not live long enough | A generic `T` reaches a `'static` bound | `T: 'static` for owned data; `dyn Trait + 'a` when it may borrow |
 | E0106 | missing lifetime specifier | A struct or return type holds a reference with no stated source | Field: store owned data unless the type is a short-lived view. Return: name the input it borrows from. See [references/borrow-checker-fixes.md](references/borrow-checker-fixes.md) |
-| E0277 | the trait bound `T: X` is not satisfied | A trait is missing or not in scope | Import it or add the bound |
+| E0277 | the trait bound `T: X` is not satisfied | An impl or bound is missing | Check the concrete impl and generic bounds. An import can fix method lookup (E0599) |
 | E0277 | the trait bound `!: X` is not satisfied | Never-type fallback (all editions since 1.100) | Name the type, see [the fallback section](#e0282-e0283-e0284-and-the-never-type-need-a-type-anchor) |
 | E0277 | `T` cannot be sent between threads safely | A non-`Send` value crosses a thread boundary | If `help:` names `Sync`, a `&T` crossed: use a `Mutex` or an atomic, never `unsafe impl Send` |
 | (none) | future cannot be sent between threads safely | A non-`Send` value (`Rc`, a lock guard) lives across an `.await` | The `note:` names both. Drop the value before the `.await`, or use `Arc`; `clippy::await_holding_lock` flags a guard |
@@ -81,13 +81,13 @@ what would owning it cost?
 
 ## The clone reflex
 
-E0382 says two places want one value. `.clone()` always compiles; it is right for a small owned
-copy and wrong for an identity, a handle, a large buffer, or shared state.
+For E0382, check which type implements `Clone`. Cloning a reference can keep the same
+borrow. `Arc::clone` shares the allocation.
 
 Read [references/borrow-checker-fixes.md](references/borrow-checker-fixes.md#who-owns-the-value)
 when you decide the owner: it maps each kind of value to its answer.
 
-A clone inside a loop allocates once per iteration. Measure before you remove it:
+Measure the cost of a clone in a loop:
 `cargo bench --locked -p <crate> --bench <b> -- --save-baseline before` (the `rust-performance`
 skill, when installed).
 

@@ -17,8 +17,20 @@ Every quoted message comes from rustc 1.99.1, edition 2024.
 
 ## Textual scope
 
-A refactor that moves the definition down the file breaks the build, and the
-message names no missing import.
+Textual lookup selects the latest visible definition before the call:
+
+```rust,run
+macro_rules! value { () => { 1 }; }
+fn first() -> u8 { value!() }
+
+macro_rules! value { () => { 2 }; }
+fn main() {
+    assert_eq!(first(), 1);
+    assert_eq!(value!(), 2);
+}
+```
+
+Without an earlier definition or a path-based binding, the call fails:
 
 ```text
 error: cannot find macro `hello` in this scope
@@ -46,9 +58,13 @@ Four ways to widen the scope; prefer the first, which keeps the macro private.
 ## Scope a macro by path
 
 `pub(crate) use` after the definition makes the macro an ordinary crate-private item, reachable
-by path from any module:
+by path even before the module declaration:
 
-```rust
+```rust,run
+fn main() {
+    assert_eq!(math::twice!(21), 42);
+}
+
 mod math {
     macro_rules! twice {
         ($v:expr) => {
@@ -56,10 +72,6 @@ mod math {
         };
     }
     pub(crate) use twice;
-}
-
-fn main() {
-    println!("{}", math::twice!(21));
 }
 ```
 

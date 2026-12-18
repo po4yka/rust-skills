@@ -6,8 +6,8 @@ license: BSD-3-Clause
 
 # Rust type erasure
 
-`Any` keys nothing that borrows. Its only impl is `impl<T: 'static + ?Sized> Any for T`, and the
-error for that bound lands on the caller. Erase no more than [the ladder](#the-ladder) needs.
+`Any` requires `T: 'static`. It accepts `&'static str` and rejects a local borrow.
+The bound can fail at the call site. Erase no more than [the ladder](#the-ladder) needs.
 
 Quoted rustc output comes from rustc 1.98.1, edition 2024, aarch64-apple-darwin.
 
@@ -57,7 +57,7 @@ inside `fn f<'a>()` gives `lifetime may not live long enough ... 'a must outlive
 A generic `put<S: Any>` compiles clean; region inference moves the requirement outward, so
 `map.put(Cow::from(&s))` fails with E0597 on the local `s`. Read the trailing
 `note: requirement that the value outlives 'static introduced here`, not the span: it names the
-bound. A longer-lived `s` never fixes this shape. Change the store instead. Read
+bound. Use owned data or change the store for local borrows. Read
 [references/any-probes.md](references/any-probes.md#the-static-bound-fails-at-the-caller) when you
 need the full program and diagnostic.
 
@@ -79,10 +79,10 @@ Stop at the first rung that holds, usually rung one or two.
 | Value set | Value ownership | Use |
 | --- | --- | --- |
 | Closed: you name every type | owned or borrowed | A lifetime-parameterized enum. No `unsafe`, exhaustive `match` |
-| Open: other modules register types | owned, or shared behind `Arc` | `HashMap<TypeId, Box<dyn Any>>`. No `unsafe` |
+| Open: other modules register types | `'static`, including static borrows | `HashMap<TypeId, Box<dyn Any>>`. No `unsafe` |
 | Open | borrows a buffer that outlives the map | The GAT owner/element bijection. One `unsafe` block |
 
-Take rung three only when the value set is open **and** the values borrow.
+Use rung three only for an open set with non-`'static` borrows.
 
 ### Rung 1: a closed value set
 
@@ -91,8 +91,7 @@ every `match` with `E0004`. [Example](references/ladder-examples.md#rung-1-a-lif
 
 ### Rung 2: an open set of owned values
 
-A request-extension map or a resource registry stores owned values or `Arc` clones, so the
-`'static` bound costs nothing. Key on `TypeId::of::<T>()`, store `Box<dyn Any + Send + Sync>`, and
+Use `'static` data. `Arc<T>` still needs `T: 'static`. Key on `TypeId::of::<T>()`, store `Box<dyn Any + Send + Sync>`, and
 read with `downcast_ref`. [Example](references/ladder-examples.md#rung-2-an-extensions-map).
 
 Before you climb to rung three, replace the borrow with `Arc<T>` or an owned copy at the map
@@ -110,7 +109,7 @@ silently. `clippy::type_id_on_box` flags only `Box`; for `Arc` and `Rc`, write
 `(*ptr).type_id()` or upcast to `&dyn Any` first
 ([probe](references/any-probes.md#upcast-and-downcast-through-a-box)).
 
-`trait Plugin: Any` makes every implementor `'static`; a plugin that borrows needs the ladder.
+`trait Plugin: Any` makes every implementor `'static`; a plugin with local borrows needs the ladder.
 
 ### Rung 3: an open set of borrowed values
 

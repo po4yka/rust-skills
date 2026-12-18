@@ -182,6 +182,11 @@ Keep the conversions in named functions, so a round-trip test can call them. The
   Any other lift failure is an internal error: Kotlin gets `InternalException`, and a
   non-throwing Swift function ends the app. Return the boundary error from `try_lift`, and
   take the type only in functions that declare that error, as `cancel_job_by_id` does.
+- Diagnose `InternalException` with a test-only counter at function entry.
+  Test a failed `try_lift` with an undeclared error. Expect zero entries.
+  Test a panic inside the body under `panic = "unwind"`. Expect one entry.
+  Test binding skew separately at initialization with a changed checksum.
+  Use a throwing Swift export for recoverable failures.
 - The round trip must be lossless. If `parse(into_string(x))` does not give back `x` for a
   valid `x`, a caller finds the bug later. Add a property test for the round trip.
 - Custom types cost a conversion on every crossing. A custom type on a field inside a large

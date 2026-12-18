@@ -81,9 +81,9 @@ CI by accident and hides the drift it exists to catch.
 ### Steps the script must perform
 
 1. Build the host library with `--locked`. Fail if `Cargo.lock` would change.
-2. Find the host library: try `lib<crate_name>.dylib`, `lib<crate_name>.so`,
-   and `<crate_name>.dll`, and require exactly one match. Do not branch on the
-   operating system name or assume that every library has a `lib` prefix.
+2. Select one host library from the current Cargo JSON messages.
+   Match the package id, crate type and library suffix. Reject missing or
+   ambiguous output. Do not scan the target directory for a library.
    When the caller passes a library path, skip steps 1 and 2 and use it.
 3. Run the in-crate generator once with `--language kotlin --language swift
    --no-format --out-dir <tmp>`. Do not pass `--library`; it has no effect since
@@ -160,15 +160,25 @@ lock file.
 ## Generator command and script inputs
 
 ```bash
-# 1. Build the host library (no --target: the build machine).
-cargo rustc --locked --profile release --crate-type cdylib -p <ffi-crate> --lib
-
-# 2. Generate Kotlin and Swift. --no-format makes the output independent of
-#    the ktlint and swift-format installs on this machine.
-cargo run --locked -p <ffi-crate> --features cli --bin uniffi-bindgen -- \
-  generate <host library> --language kotlin --language swift \
-  --no-format --out-dir <tmp>
+set -euo pipefail
+# Cargo 1.100.1. Set package to the workspace package name.
+id=$(cargo metadata --locked --format-version 1 --no-deps |
+  jq -er --arg package "${package:?}" '.packages[] | select(.name == $package) | .id')
+library=$(cargo rustc --locked --target host-tuple --release --crate-type cdylib \
+  -p "$package" --lib --message-format=json |
+  jq -ers --arg id "$id" '
+    [.[] | select(.reason == "compiler-artifact" and .package_id == $id)
+         | select(.target.crate_types | index("cdylib"))
+         | .filenames[] | select(test("[.](dylib|so|dll)$"))]
+    | if length == 1 then .[0] else error("expected one host library") end')
+test -f "$library"
+cargo run --locked --target host-tuple -p "$package" --features cli --bin uniffi-bindgen -- \
+  generate "$library" --language kotlin --language swift --no-format --out-dir "${tmp:?}"
 ```
+
+On Cargo versions without `host-tuple`, pass the host triple from `rustc -vV`
+to both commands. For each target, inspect the exported symbols of the
+unstripped library and reject unexpected differences in the exported API.
 
 The generator accepts ELF, Mach-O, PE, and static archives on any host.
 For each shipping library, run the [regeneration script](#regeneration-script-contract)

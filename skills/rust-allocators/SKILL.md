@@ -31,9 +31,9 @@ measure allocation calls and bytes with `dhat` before adding allocator parameter
 | --- | --- | --- |
 | `allocate` | Return a non-null block with at least the requested size and alignment | Refuse a request with `AllocError`; leave other blocks intact |
 | Zero-sized allocation | Return a valid aligned non-null result; do not forward a null backend result | Request size zero at a large alignment, then deallocate it |
-| `allocate_zeroed` | Initialize all requested bytes to zero | Check every requested byte, not only the first |
+| `allocate_zeroed` | Zero the entire returned block | Check through the returned length, including any surplus |
 | `deallocate` | Accept a live block from an equivalent allocator and a fitting layout | Return each block once after successful and failed resize paths |
-| `grow` and `grow_zeroed` | Preserve the old contents; meet the new layout; zero the required extension for `grow_zeroed` | On `Err`, the old pointer remains valid and unchanged |
+| `grow` and `grow_zeroed` | Preserve the prefix through `old_layout.size()` and meet the new layout. For `grow_zeroed`, zero `old_layout.size()..block.len()` | On `Err`, the old pointer remains valid and unchanged |
 | `shrink` | Preserve the retained prefix and meet the new layout | A refused shrink also retains the original block |
 | Successful resize | The old block is invalid, even when the address is unchanged | Use only the returned pointer and new fitting layout |
 | Allocator lifetime | Keep backing storage and allocator identity valid for every live block | Move the owner, end a phase, or reset a region only under a proven lifetime contract |

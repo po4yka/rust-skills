@@ -37,10 +37,10 @@ section 5 step 3 passes for every new `Cargo.lock` package, run no `cargo build`
 
 ## Read the cargo-deny pin first
 
-Before you write a `cargo deny` command or a `deny.toml` key, read the `cargo-deny`
-version that CI pins. The commands in this skill need 0.20 or later, where `--config` is a
-root option; across the 0.19/0.20 boundary the wrong position fails with
-`unexpected argument '--config' found`. Read the version table in
+Run `cargo deny --version` and compare it with the CI pin.
+The commands here need cargo-deny 0.20+ for top-level `--config`.
+On 0.19 use `cargo deny --locked check --config deny.toml`.
+An argument error means the check did not run. Read the version table in
 [references/deny-policy.md](references/deny-policy.md#version-boundaries) when the pin is
 older than 0.20, or when you add a key or a flag.
 
@@ -129,12 +129,11 @@ by default 90 days for low or informational, 30 for medium, and no ignore for hi
 
 ### Malicious advisory
 
-Assume that the code ran on every machine that built or tested the workspace with the crate, or
-opened it in an IDE that runs rust-analyzer. Act now, in this order: take the code out of the
-graph in one change, delete every local and CI copy, then report the exposed machines so the owner
-rotates their credentials. Read
-[references/malicious-advisory.md](references/malicious-advisory.md) before the first step: it
-has the commands, and the `cargo audit` report hides the category.
+Stop builds and IDE execution. Alert the owner and preserve evidence first.
+Treat machines that built, tested or opened the workspace as potentially exposed.
+Isolate affected copies. Get authorization for specific deletions and credential changes.
+Read [references/malicious-advisory.md](references/malicious-advisory.md)
+for containment, graph checks and cache selection.
 
 ## 5. Vet a new or changed dependency
 
@@ -187,13 +186,14 @@ Treat a file, byte buffer, or network frame from outside the process as adversar
 - **Cap a length field** against a documented maximum and the remaining input before
   `Vec::with_capacity` or `vec![0u8; n]`.
 - **Use checked arithmetic** (`checked_add`, `checked_mul`, `try_into`) for offsets and
-  lengths: a release build wraps silently.
+  lengths. Unchecked addition can wrap.
 - **Limit recursion depth** with a counter, and **reject non-finite floats**.
 - **Reject path traversal.** Accept only `Component::Normal` UTF-8 components, and create
   entries relative to an open staging-root handle with no-follow semantics. A library
   `extract` or `unpack_in` helper is not a traversal gate.
 - **Disable XML entity expansion**, and **reject unknown schema versions**.
-- **Authenticate before you mutate**: verify the digest or MAC of a container first.
+- **Authenticate before you mutate.** Verify a MAC, a signature or an independently
+  trusted digest. A checksum from the same untrusted source cannot authenticate data.
 - **Return typed errors across an FFI boundary**; never panic on malformed input.
 - **Keep std `RandomState` for hash-map keys an outside caller controls.** `FxHasher`,
   `FnvHasher`, and `nohash` have no random secret.

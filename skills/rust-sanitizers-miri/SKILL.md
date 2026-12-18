@@ -33,8 +33,8 @@ Apply these before you approve a change that adds or edits `unsafe`.
 - [ ] A test exercises the new `unsafe` path.
 - [ ] `cargo +nightly miri test --locked` passes on that test, or the test has
       `#[cfg_attr(miri, ignore)]` and a comment that gives the reason.
-- [ ] The strict-provenance job passes, or the code exposes provenance on
-      purpose and runs in the separate job (section 9).
+- [ ] Keep extraction in the strict job. Test integer-to-pointer reconstruction
+      separately (section 9).
 - [ ] Raw-pointer code also passes under `-Zmiri-tree-borrows`.
 - [ ] Byte-parsing code passes under `-Zmiri-symbolic-alignment-check`.
 - [ ] Each new `#[cfg(miri)]` stub keeps the signature, the return domain and
@@ -54,7 +54,7 @@ Messages are from Miri on nightly 2026-11-09. Match on the quoted fragment.
 | Miri: `allocN has been freed, so this pointer is dangling` | A pointer kept across a reallocation or a drop | Re-derive the pointer after each operation that can reallocate |
 | Miri: `in-bounds pointer arithmetic failed` | `add` or `offset` past the end of the allocation | Check the length before the arithmetic |
 | Miri: `constructing invalid value` ... `expected a valid enum tag` or `expected a boolean` | A transmute or read made a value no variant or `bool` uses | Decode with `TryFrom` and return an error |
-| Miri: `accessing memory based on pointer with alignment` ... `is required`, only on some seeds | A misaligned read through a raw pointer | Use `read_unaligned` or `from_le_bytes`; add `-Zmiri-symbolic-alignment-check` |
+| Miri: `accessing memory based on pointer with alignment` ... `is required`, only on some seeds | A misaligned read through a raw pointer | Check length and validity. Use `from_le_bytes`. Add `-Zmiri-symbolic-alignment-check` |
 | Miri: `memory is uninitialized` or `encountered uninitialized memory` | A read of `MaybeUninit` before every byte was written | Write every byte first, or use a zero-filled buffer |
 | Miri: `does not exist in the borrow stack` (SB) or `is forbidden` (TB) | An aliasing violation | Section 6, section 8, and `references/miri-ub-patterns.md` |
 | Miri: ``integer-to-pointer casts and `ptr::with_exposed_provenance` are not supported`` | A pointer rebuilt from an integer under `-Zmiri-strict-provenance` | Keep the original pointer, or use `with_addr` or `map_addr`; move required exposure to the separate job |
@@ -173,8 +173,8 @@ MIRIFLAGS="-Zmiri-many-seeds=0..16" cargo +nightly miri test --locked <test_filt
 cargo +nightly miri test --locked -p my-parser --target s390x-unknown-linux-gnu
 ```
 
-Flag hazards: `-Zmiri-strict-provenance` rejects every deliberate exposure, and no `cfg`
-reports it, so keep exposing tests out of the gate with `-- --skip <name>` or `--exclude`. Miri
+Strict Miri on nightly `5f4effd57` accepts `ptr.expose_provenance()` and `ptr as usize`.
+Run integer casts back to pointers and `with_exposed_provenance` separately. Miri
 reports 1 CPU by default and so misses a race between two tests; add `-Zmiri-num-cpus=4` for
 that job. Read `references/miri-flags-and-ci.md` before you add a flag to a job, or to reproduce
 one failing seed with `-Zmiri-seed=N`.

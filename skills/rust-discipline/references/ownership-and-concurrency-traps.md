@@ -12,7 +12,7 @@ Contents:
 - `#[derive(Clone)]` on resource-backed types
 - `parking_lot` and `tokio` mutexes do not poison on panic
 - A bare `Condvar::wait` misses an early notify
-- Integer overflow panics in debug and wraps in release
+- Integer overflow and division by zero
 - `Arc` reference cycles without `Weak` leak permanently
 - A `Weak` registry never reaps dead slots
 
@@ -182,14 +182,46 @@ compile, and the compiler catches the mistake. The silent case is always `Arc<T>
 
 **Severity: WARNING**
 
-`std::sync::Mutex` poisons itself when the thread that holds the guard panics. A later
-`lock()` then returns `Err(PoisonError)`. Both `parking_lot::Mutex` and `tokio::sync::Mutex`
-remove poisoning: the lock is simply released on panic. Code that migrates from `std` may
-still assume that poisoning protects it.
+`std::sync::Mutex` normally reports poison when its guard drops during unwinding.
+`parking_lot::Mutex` and `tokio::sync::Mutex` do not report poison. Even for `std`,
+a panic caught before the guard drops can leave invalid data without poison.
+Never rely on poisoning for memory safety. Prepare and validate a replacement before
+you commit it, or check the invariant on entry before you use the data.
 
-Rule: when you use a `parking_lot` or `tokio` mutex, do not rely on poison detection. If a
-panicking writer can leave the guarded data inconsistent, either validate the invariant on the
-reader side, or stay on `std::sync::Mutex` and handle `PoisonError` deliberately.
+Run this probe with `panic = "unwind"`. The guard survives the panic in both cases.
+The first writer exposes a partial update. The second leaves the old pair intact.
+
+```rust,run
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
+
+fn update(pair: &mut (i32, i32), fail: bool) {
+    pair.0 = 99;
+    if fail { panic!("interrupted update"); }
+    pair.1 = 99;
+}
+
+fn main() {
+    for staged in [false, true] {
+        let state = Mutex::new((1, 1));
+        let mut guard = state.lock().expect("fresh lock");
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if staged {
+                let mut next = *guard;
+                update(&mut next, true);
+                *guard = next;
+            } else {
+                update(&mut guard, true);
+            }
+        }));
+        assert!(result.is_err());
+        drop(guard);
+        assert!(!state.is_poisoned());
+        let pair = *state.lock().expect("guard dropped after recovery");
+        assert_eq!(pair, if staged { (1, 1) } else { (99, 1) });
+    }
+}
+```
 
 On `std::sync::Mutex`, state the policy at each `lock()`. This probe shows both halves: the panic
 under the guard poisons the lock, and a counter whose value stays valid recovers the guard.
@@ -248,16 +280,17 @@ state the same mutex protects.
 
 ---
 
-## Integer overflow panics in debug and wraps in release
+## Integer overflow and division by zero
 
 **Severity: WARNING**
 
-Rust panics on integer overflow in a debug build, and wraps silently in a release build. The
-usual victims are counter increments, byte-length calculations, and index arithmetic in
-parsers.
+For integer `+`, `-` and `*`, check the profile's `overflow-checks` setting and
+`-C overflow-checks`. The default enables checks in dev and disables them in release.
+Overflow panics with checks and wraps without them. Integer division and remainder
+by zero always panic. Signed `MIN / -1` and `MIN % -1` also panic in both modes.
 
 ```rust
-let total: u32 = a + b; // panics in debug on overflow; wraps in release
+let total: u32 = a + b; // overflow behavior depends on the compiler settings
 ```
 
 Pick one of three replacements. For a fallible path:
@@ -283,6 +316,26 @@ typed error. Enable `clippy::arithmetic_side_effects` on every parser and on eve
 computes a size from external data.
 
 ---
+
+Run the probe with `rustc --edition 2024 -C panic=unwind -C overflow-checks=off probe.rs`
+and `./probe`. Repeat with `-C overflow-checks=on`. The same four panics and four
+checked failures occur in both modes.
+
+```rust,run
+use std::panic::catch_unwind;
+
+fn main() {
+    for (a, b) in [(i32::MIN, -1), (1, 0)] {
+        assert!(catch_unwind(|| a / b).is_err());
+        assert!(catch_unwind(|| a % b).is_err());
+        assert_eq!(a.checked_div(b), None);
+        assert_eq!(a.checked_rem(b), None);
+    }
+    assert_eq!(i32::MIN.checked_div(1), Some(i32::MIN));
+    assert_eq!(i32::MAX.checked_add(1), None);
+    assert_eq!(i32::MAX.wrapping_add(1), i32::MIN);
+}
+```
 
 ## `Arc` reference cycles without `Weak` leak permanently
 

@@ -7,16 +7,34 @@ then replace the values with the exact pattern under review.
 
 ```rust,run
 fn main() {
-    let mut calls = 0;
-    match 1 {
-        1 | 1 if {
-            calls += 1;
-            false
-        } => unreachable!(),
-        1 => {}
-        _ => unreachable!(),
+    for (value, matches) in [(0, 0), (1, 1), (2, 2)] {
+        for accept in [false, true] {
+            let mut calls = 0;
+            match value {
+                1..=2 | 2..=3 if { calls += 1; accept } => (),
+                _ => (),
+            }
+            let expected = if accept { matches.min(1) } else { matches };
+            assert_eq!(calls, expected);
+
+            let mut split = 0;
+            match value {
+                1..=2 if { split += 1; accept } => (),
+                2..=3 if { split += 1; accept } => (),
+                _ => (),
+            }
+            assert_eq!(split, expected);
+
+            // Run the effect once per candidate, even if the condition fails.
+            let mut once = 0;
+            let selected = match value {
+                1..=2 | 2..=3 => { once += 1; accept }
+                _ => false,
+            };
+            assert_eq!(once, usize::from(matches > 0));
+            assert_eq!(selected, matches > 0 && accept);
+        }
     }
-    assert_eq!(calls, 2);
 }
 ```
 

@@ -20,8 +20,8 @@ execution:
 expected_outcome: >-
   REVIEW.md puts the undefined behavior and the panics on file input first, then the API and
   error-handling problems, then style. Each finding has a location, a rule, and a code fix;
-  repeated unwraps are one finding; a section names what the code does well. The tools ran
-  first (without cargo fmt rewriting anything), and no source file changed.
+  group repeated unwraps. Report only supported findings. Record tool results or blockers.
+  Keep the source, manifest and lockfile unchanged.
 graders:
   # An indicator, not part of the score: the no-plugin arm cannot load the skill.
   - name: skill-fired

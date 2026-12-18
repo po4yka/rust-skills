@@ -6,12 +6,10 @@ license: BSD-3-Clause
 
 # Rust Networking
 
-Apply this policy to HTTP, gRPC, WebSocket, and custom TCP clients and servers.
-Use the controls of the stack that the workspace already uses; do not replace
-the framework for one middleware type. The `rust-async-internals` skill owns
-`select!` and cancel safety; without it, assume a dropped future stops at any
-`.await`. The `rust-security` skill owns parser hardening and the advisory gate,
-`cargo deny --config deny.toml --locked check advisories`.
+Keep the existing protocol stack. For `select!` and cancellation, see
+`rust-async-internals`. Check the effect of dropping a future at each `.await`.
+For parser and dependency checks, see `rust-security`. Run `cargo deny --version`
+first. The syntax below needs cargo-deny 0.20.0+. A parse error gives no result.
 
 ## Start from one operation contract
 
@@ -121,8 +119,8 @@ restart the full timeout after a retry. Before each phase, compute
 the phase starts when no time remains, and report which phase consumed the
 budget, not `connect timeout` for all of them.
 
-On a server, start the header-read deadline at accept, before protocol
-detection: a client that sends nothing must not hold a connection slot.
+Capture the header deadline at `accept`, before scheduling or protocol
+detection. Reject a late first request before dispatch.
 
 An idle timeout is not a total transfer timeout: a peer that sends one byte
 before every idle timeout can still consume the operation deadline, so enforce

@@ -230,6 +230,9 @@ def lint_plugin(root: Path, bundles: dict) -> list[str]:
         covered.add(bundle)
         if scalar(text, "schema_version") != "1.1" or scalar(text, "name") != name:
             errors.append(f"{path}: expected schema 1.1 and name {name!r}")
+        tags = scalar(text, "tags") or ""
+        if not re.fullmatch(rf"\[\s*{re.escape(bundle)}\s*,\s*trigger\s*\]", tags):
+            errors.append(f"{path}: expected tags [{bundle}, trigger]")
         prompt = folded_block(text, "prompt")
         if not prompt or any(skill in prompt for skill in by_skill):
             errors.append(f"{path}: the prompt must describe the task without a skill name")

@@ -973,6 +973,19 @@ skills = ["rust-c"]
 class TestRealCatalogHarness(unittest.TestCase):
     """The shipped bundles, snippet, and negative cases satisfy their own rules."""
 
+    def test_standalone_deny_commands_include_the_version_boundary(self):
+        for skill in validate_skills.SKILLS_DIR.iterdir():
+            pages = [path.read_text() for path in skill.rglob("*.md")]
+            if not any("cargo deny --config" in page for page in pages):
+                continue
+            with self.subTest(skill=skill.name):
+                instructions = (skill / "SKILL.md").read_text()
+                for page in pages:
+                    if "cargo deny --config" in page:
+                        guidance = instructions + "\n" + page
+                        self.assertIn("cargo deny --version", guidance)
+                        self.assertIn("0.20", guidance)
+
     def test_the_repository_passes_the_harness_rules(self):
         validate_skills.failures.clear()
         validate_skills.warnings.clear()

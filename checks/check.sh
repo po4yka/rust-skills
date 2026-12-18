@@ -172,6 +172,9 @@ echo "  ${run_count} behavior probe(s) passed"
 echo "==> rust-lints templates: every named lint exists and fires (clippy)"
 python3 "$ROOT/checks/lint_gate.py"
 
+echo "==> skill regressions: release refs, SQLite, panic records, HTTP, Tokio, FFI and tracing"
+python3 "$ROOT/checks/test_skill_examples.py"
+
 echo "==> release regressions: compiler transitions, Cargo policies, and cfg(loom)"
 python3 "$ROOT/checks/release_regressions.py"
 

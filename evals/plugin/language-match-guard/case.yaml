@@ -1,7 +1,7 @@
 schema_version: "1.1"
 name: language-match-guard
 description: The language bundle. A natural request about a guard with overlapping pattern alternatives.
-tags: [design, trigger]
+tags: [language, trigger]
 runs: 2
 execution:
   max_turns: 10

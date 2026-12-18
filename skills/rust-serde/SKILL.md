@@ -94,8 +94,9 @@ constraints that the attribute does not show:
 ## Choose a maintained format crate
 
 Look a format crate up at `https://rustsec.org/packages/<crate>.html` before you add it. Before
-commit, run `cargo deny --config deny.toml --locked check advisories` or
-`cargo audit --deny warnings`. Plain `cargo audit` exits 0 on unmaintained and unsound
+commit, check `cargo deny --version`. Use `cargo deny --config deny.toml --locked check advisories`
+on 0.20+, `cargo deny --locked check --config deny.toml advisories` on 0.19,
+or `cargo audit --deny warnings`. Argument errors leave the gate unverified. Plain `cargo audit` exits 0 on unmaintained and unsound
 advisories. Never run a bare `cargo add bincode`: its latest release, 3.0.0, is a
 `compile_error!` stub. Read [references/format-crates.md](references/format-crates.md) when you
 add, keep, or replace bincode, serde_yml, or serde_yaml.
@@ -153,12 +154,11 @@ payload from the first release. The schema-evolution reference has the examples 
 | Key order of `Value` and `Map` | Sorted, because the map is a `BTreeMap` | `preserve_order` keeps insertion order; `Value::sort_all_objects()` (1.0.129+) sorts on demand |
 | Key order of a derived struct | `to_string` writes declaration order; `to_value` then write sorts it | Serialize the struct directly |
 
-Features unify across every package that one command builds, and a dev-dependency adds its
-features only to test builds. One crate that enables `preserve_order` or `arbitrary_precision`
-changes the result for every crate in the build, and a test can see a feature that the shipped
-binary lacks. Decide the numeric and key-order policy in the crate that owns the wire format, pin
-it with a test, and keep both features out of every dev-dependency. Compare the two `cargo tree`
-commands from "Find the contracts".
+Resolver 2 and 3 separate build and normal dependencies. Inactive targets add
+no features. Dev features can change tests, examples and benches. A shared
+`serde_json` can gain `preserve_order` or `arbitrary_precision` in one context.
+Test the numeric and key-order contract in the shipping binary. Compare both
+`cargo tree` commands above.
 
 Read [references/data-model-and-lifetimes.md](references/data-model-and-lifetimes.md) when a
 generic parser needs a `Deserialize` bound, a map has non-string Rust keys, you must choose a

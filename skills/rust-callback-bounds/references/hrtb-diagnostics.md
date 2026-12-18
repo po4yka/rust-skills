@@ -1,13 +1,14 @@
 # Higher-ranked callback diagnostics
 
-Worked examples for the rules in [SKILL.md](../SKILL.md). Every quoted diagnostic comes from rustc
-1.98.1, edition 2024, on aarch64-apple-darwin. Read only the section that matches the task.
+Worked examples for the rules in [SKILL.md](../SKILL.md). Unless noted, diagnostics come
+from rustc 1.98.1, edition 2024, on aarch64-apple-darwin.
 
 - [A free type parameter cannot name 'a](#a-free-type-parameter-cannot-name-a)
 - [A borrow-returning bound in use](#a-borrow-returning-bound-in-use)
 - [A fixed 'a permits the escape](#a-fixed-a-permits-the-escape)
 - [A let binding loses the higher-ranked expectation](#a-let-binding-loses-the-higher-ranked-expectation)
 - [A custom trait supplies no closure-signature expectation](#a-custom-trait-supplies-no-closure-signature-expectation)
+- [When the future borrows the argument](#when-the-future-borrows-the-argument)
 - [The hoisted-lifetime dead end](#the-hoisted-lifetime-dead-end)
 
 ## A free type parameter cannot name 'a
@@ -147,8 +148,8 @@ resolves to one fixed region. The three repairs are in `SKILL.md`: a `fn(..)` an
 
 ## A custom trait supplies no closure-signature expectation
 
-The bound is higher-ranked and it lives on a user trait, not on `Fn*`, so no closure form is
-accepted. A named `fn` item is:
+For this higher-ranked user trait, the three projections below fail to tie the output
+borrow to the input. A named `fn` item works:
 
 ```rust
 trait FnOutput<In> { type Output; fn call(&mut self, i: In) -> Self::Output; }
@@ -193,11 +194,41 @@ error: lifetime may not live long enough
    |         -          -      ^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
 ```
 
-Annotating the return type does not help. The same holds for `|o| async move { .. }` against an
-`AsyncFn` bound: E0282 when the body uses `o`, else `implementation of AsyncFn is not general
-enough`, and `lifetime may not live long enough` once `|o: &T|` is annotated (Rust 1.99.1). Write
-`async |o| ..` there. Wrap the closure in `hrtb_ref(..)` from `SKILL.md`, or
-pass a named `fn`.
+For these projections, wrap the closure in `hrtb_ref(..)` from `SKILL.md` or pass a
+named `fn`.
+
+### When the future borrows the argument
+
+Separate two questions. Does the future borrow the argument of this call?
+Does it borrow a capture from the closure's environment? An `async` closure
+can express the first dependency. A shared read of the environment can still
+permit `Fn`. An ordinary closure can also meet `AsyncFn` when it computes
+an owned value before it builds the future.
+
+```rust,run
+fn accepts(_: impl AsyncFn(&String) -> usize) {}
+fn shared<F: Future<Output = usize>>(_: impl Fn() -> F) {}
+
+fn main() {
+    let outer = String::from("shared");
+    shared(async || outer.len());
+    accepts(async |s| s.len());
+    accepts(|s: &String| {
+        let len = s.len();
+        async move { len }
+    });
+}
+```
+
+Moving the reference into the returned future instead gives
+`lifetime may not live long enough` on Rust 1.100.1:
+
+```rust,compile_fail
+fn accepts(_: impl AsyncFn(&String) -> usize) {}
+fn main() {
+    accepts(|s: &String| async move { s.len() });
+}
+```
 
 ## The hoisted-lifetime dead end
 

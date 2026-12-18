@@ -10,8 +10,8 @@ Keep the database, driver, and migration tool that the workspace already uses,
 with their native pool and transaction types.
 
 When installed, `rust-networking` owns HTTP retries and `rust-observability`
-owns telemetry. `rust-async-internals` owns task ownership;
-to keep a commit sequence atomic, run it in `tokio::spawn` and join the handle.
+owns telemetry. See `rust-async-internals` for task ownership. Join each
+`tokio::spawn` task at shutdown. Use a transaction for atomic writes.
 
 Read the section of
 [references/engine-and-driver-notes.md](references/engine-and-driver-notes.md)
@@ -19,8 +19,6 @@ for the locked engine and crates when you set a pool option, a timeout, a retry
 code, or a migration command.
 
 ## Inspect the existing contract
-
-Find the database boundary before you change it:
 
 ```bash
 rg -g 'Cargo.toml' -g 'Cargo.lock' \
@@ -43,7 +41,7 @@ policy.
 | Query policy | Operation deadline, server-side statement limit |
 | Transaction policy | Isolation, retryable errors, maximum attempts |
 | Migration owner | One job or process that serializes migrations |
-| Deployment policy | Expand, migrate data, switch code, contract |
+| Deployment policy | Expand, synchronize, copy, verify, switch, contract |
 | Test engine | The production engine major version |
 
 Do not infer a safe pool size or wait from a library default: a deadpool pool
@@ -85,8 +83,9 @@ cargo deny --config deny.toml --locked check advisories
 - `prepare --check` needs `sqlx-cli` and a `DATABASE_URL` with every migration
   applied. It exits 1 when `.sqlx` is stale.
 - `cargo tree` checks the sqlx 0.9.0 floor of "Make cancellation safe".
-- `cargo deny` needs `unsound = "all"`; without it, run `cargo audit --deny
-  warnings`.
+- Check `cargo deny --version` first. This syntax needs cargo-deny 0.20.0+
+  and `unsound = "all"`. A parse error gives no result. For advisories only,
+  use `cargo audit --deny warnings` if needed.
 
 Run a mutating migration command (`sqlx migrate run`, a down migration, or a
 DDL script) only against a disposable test database or an environment the user
@@ -178,15 +177,14 @@ Match exact structured codes, not message text and not a class prefix
 timeout by default. Read [references/isolation-and-retry.md](references/isolation-and-retry.md) for the codes of each
 engine and a runnable classifier.
 
-Retry the complete transaction closure with a new transaction, never only the
-failed statement. Keep the same operation ID and input, and re-read database
-state on every attempt.
+Restart only after rollback. Reuse the operation ID and input. Read the
+state again. For SQLite `SQLITE_BUSY` at `COMMIT`, first check whether the
+driver still owns a live transaction. See the SQLite section in
+`references/engine-and-driver-notes.md` before you retry.
 
-Never retry automatically, because the outcome is permanent, the caller gave
-up, or a repeat can apply the effect twice: a domain constraint violation;
-invalid SQL, data, permission, or schema; cancellation, a statement timeout,
-or an exhausted deadline; an unknown commit outcome; a transaction that
-performed a non-idempotent external effect.
+Do not retry permanent errors, cancellation, statement timeouts or expired
+requests. Reconcile unknown commits and non-idempotent external effects
+first. A blind retry can duplicate them.
 
 Count the first execution as attempt one. Use a small attempt maximum, the
 operation deadline, and jittered exponential backoff. Release the transaction

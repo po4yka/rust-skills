@@ -28,10 +28,10 @@ Keep the error policy; lowering it does not make references to packed fields ali
 The x86 Rust ABI also changes register use. Keep a stable foreign boundary on an
 explicit ABI such as `extern "C"`; do not exchange Rust-ABI objects across compiler versions.
 
-## Never reference a field of a `#[repr(packed)]` struct
+## Packed fields and alignment
 
-A packed struct has no padding, so a field can sit at a misaligned address. A reference must
-always be aligned. Since Rust 1.69 the compiler rejects the reference outright:
+Packing can lower a field's alignment. Since Rust 1.69 the compiler rejects a
+reference when the field can be misaligned. A byte field still has alignment one.
 
 ```text
 error[E0793]: reference to field of packed struct is unaligned
@@ -43,7 +43,8 @@ A borrow (`&` or `&mut`), a method that takes `&self` or `&mut self` (autoref, s
 or `to_string()`), a `match` arm with a guard, and a `ref` or `ref mut` binding all create a
 reference. They fail with E0793. A plain `match` or `if let` on a `Copy` field, with no guard and
 no `ref` binding, reads a copy and compiles. A method that takes `self` by value, such as
-`count_ones()`, also compiles. Copy the field out, or go through a raw pointer:
+`count_ones()`, also compiles. For an initialized `Copy` field, prefer a direct
+copy. A raw pointer also works if the read tolerates misalignment.
 
 ```rust
 #[repr(C, packed)]
@@ -57,7 +58,7 @@ pub fn value_copy(p: &Packet) -> u32 {
     p.value
 }
 
-// Reading through a raw pointer is safe when the read tolerates misalignment.
+// This u32 field is initialized and Copy.
 pub fn value_read(p: &Packet) -> u32 {
     // SAFETY: `&raw const` never creates a reference, and `read_unaligned` does
     // not require alignment. The field is initialized because `p` is a reference
@@ -74,6 +75,35 @@ pub fn set_value(p: &mut Packet, value: u32) {
 Use `&raw const` and `&raw mut`. They are the native syntax since Rust 1.82 and they replace
 `ptr::addr_of!` and `ptr::addr_of_mut!`. The macros still work, but the operator is the form to
 write in new code.
+
+Never duplicate an owner with `read_unaligned`. For example, reading a
+`String` from a borrowed packet would leave two owners of one allocation.
+Consume the packet and move the field once. A packed type that itself
+implements `Drop` may need a different representation to allow that move.
+
+```rust,run
+use std::cell::Cell;
+
+struct Owner<'a>(&'a Cell<u32>);
+
+impl Drop for Owner<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+#[repr(C, packed)]
+struct Packet<'a> { tag: u8, owner: Owner<'a> }
+
+fn main() {
+    let drops = Cell::new(0);
+    let packet = Packet { tag: 1, owner: Owner(&drops) };
+    let Packet { owner, .. } = packet;
+    assert_eq!(drops.get(), 0);
+    drop(owner);
+    assert_eq!(drops.get(), 1);
+}
+```
 
 The rustc lint `unaligned_references` was removed when E0793 became a hard error (1.69). Naming
 it gives a `renamed_and_removed_lints` warning, and a `-D warnings` gate turns that warning into a
@@ -236,20 +266,38 @@ correct.
 
 ## Pass a closure to C as data plus a function pointer
 
-C has no closures. Split the closure into a plain `extern "C"` function and a context pointer.
-The function is the code, the context is the data.
+Keep `F` in the registration handle. A capturing closure has no name that a
+caller can supply to `unregister::<F>`. Erase the type only at the C boundary.
 
-```rust
-use std::os::raw::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+This executable model uses one synchronous slot per thread. A mutable borrow
+covers the entire callback. Removal succeeds only after the callback returns
+and the slot can no longer call it. The real C API must enforce that same
+quiescence before Rust frees the box. Test its stop and wait protocol separately.
 
-unsafe extern "C" {
-    /// Calls back only on the registering thread. A callback must return before
-    /// another call on the same context starts, including calls triggered from Rust.
-    unsafe fn c_register(
-        callback: Option<unsafe extern "C" fn(i32, *mut c_void)>,
-        context: *mut c_void,
-    );
+```rust,run
+use std::{cell::{Cell, RefCell}, ffi::c_void, panic::{catch_unwind, AssertUnwindSafe}, rc::Rc};
+
+type Callback = unsafe extern "C" fn(i32, *mut c_void);
+
+thread_local! {
+    static SLOT: RefCell<Option<(Callback, *mut c_void)>> = const { RefCell::new(None) };
+}
+
+fn dispatch(value: i32) -> bool {
+    SLOT.with(|slot| {
+        let Ok(slot) = slot.try_borrow_mut() else { return false };
+        let Some((callback, context)) = *slot else { return false };
+        // SAFETY: The exclusive slot borrow prevents reentry and removal.
+        // Registration paired this callback with its live context.
+        unsafe { callback(value, context) };
+        true
+    })
+}
+
+fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
+    if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        let _leaked = std::mem::ManuallyDrop::new(second);
+    }
 }
 
 unsafe extern "C" fn trampoline<F: FnMut(i32)>(value: i32, context: *mut c_void) {
@@ -267,23 +315,72 @@ unsafe extern "C" fn trampoline<F: FnMut(i32)>(value: i32, context: *mut c_void)
     }
 }
 
-pub fn register<F: FnMut(i32) + 'static>(callback: F) -> *mut c_void {
-    let context = Box::into_raw(Box::new(callback)) as *mut c_void;
-    // SAFETY: `trampoline::<F>` reads `context` as `*mut F`, which is the type
-    // that was boxed. The box stays alive until `unregister` reclaims it.
-    unsafe { c_register(Some(trampoline::<F>), context) };
-    context
+#[must_use = "unregister to release the callback"]
+pub struct Registration<F> {
+    context: *mut F, // Keeps the handle on the registering thread.
 }
 
-/// # Safety
-/// `context` must be a pointer that `register::<F>` returned, with the same `F`,
-/// and the C library must have stopped calling the callback.
-pub unsafe fn unregister<F: FnMut(i32) + 'static>(context: *mut c_void) {
-    // SAFETY: the caller guarantees the pointer came from `Box::into_raw` on a
-    // `Box<F>` and that no callback is in flight.
-    drop(unsafe { Box::from_raw(context as *mut F) });
+pub fn register<F: FnMut(i32) + 'static>(callback: F) -> Result<Registration<F>, F> {
+    SLOT.with(|slot| {
+        let Ok(mut slot) = slot.try_borrow_mut() else { return Err(callback) };
+        if slot.is_some() {
+            return Err(callback);
+        }
+        let context = Box::into_raw(Box::new(callback));
+        *slot = Some((trampoline::<F>, context.cast()));
+        Ok(Registration { context })
+    })
+}
+
+impl<F> Registration<F> {
+    pub fn unregister(self) -> Result<(), Self> {
+        let stopped = SLOT.with(|slot| {
+            let Ok(mut slot) = slot.try_borrow_mut() else { return false };
+            if slot.as_ref().map(|entry| entry.1) != Some(self.context.cast()) {
+                return false;
+            }
+            *slot = None;
+            true
+        });
+        if !stopped {
+            return Err(self);
+        }
+        // SAFETY: No active or future call can use the removed slot. This
+        // unique handle holds the original Box<F> pointer and is consumed.
+        drop(unsafe { Box::from_raw(self.context) });
+        Ok(())
+    }
+}
+
+struct CountDrop(Rc<Cell<u32>>);
+impl Drop for CountDrop {
+    fn drop(&mut self) { self.0.set(self.0.get() + 1); }
+}
+
+fn main() {
+    let drops = Rc::new(Cell::new(0));
+    let guard = CountDrop(drops.clone());
+    let sum = Rc::new(Cell::new(0));
+    let seen = sum.clone();
+    let handle = register(move |value| {
+        let _keep_alive = &guard;
+        seen.set(seen.get() + value);
+    }).ok().unwrap();
+    assert!(dispatch(7));
+    assert_eq!(sum.get(), 7);
+    assert_eq!(drops.get(), 0);
+    assert!(handle.unregister().is_ok());
+    assert!(!dispatch(9));
+    assert_eq!(sum.get(), 7);
+    assert_eq!(drops.get(), 1);
 }
 ```
+
+In a binding, call the foreign registration API with `trampoline::<F>` and
+`context.cast()`. On a failed registration reclaim the box only if C kept
+no pointer. Replace the slot removal with the foreign stop-and-wait call.
+On failure keep the live handle and its box. Do not wait for a callback
+from inside that same callback.
 
 Check both callback guarantees in the C API. For same-thread reentrant callbacks,
 accept `F: Fn(i32)` and borrow `&F` if shared calls fit the callback contract.

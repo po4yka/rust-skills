@@ -30,8 +30,8 @@ fn main() {
 
 ## Rung 2: an extensions map
 
-A request-extension map stores owned values, or `Arc` clones of a shared value, so the `'static`
-bound of `Any` costs nothing.
+This map accepts static borrows and owned data. `Arc<T>` alone cannot make a local
+borrow in `T` satisfy `'static`.
 
 ```rust
 use std::any::{Any, TypeId};

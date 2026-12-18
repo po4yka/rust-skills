@@ -19,7 +19,7 @@ run-time cost. Read only the section that matches the error.
 
 ## Who owns the value
 
-A clone answers "both get one". Pick the answer from the kind of value:
+Choose the owner before you add a clone:
 
 | The value is | The answer |
 | --- | --- |
@@ -28,6 +28,29 @@ A clone answers "both get one". Pick the answer from the kind of value:
 | Written by several places | `Arc<Mutex<T>>`; check the lock order |
 | An identity: a connection, a file, a job | One owner; pass `&mut` or a handle |
 | Large and consumed once | Move it; restructure the caller |
+
+This type has no `Clone` impl. Borrow it when the callee only reads it.
+
+```rust,compile_fail,E0599
+struct Job;
+fn main() {
+    let job = Job;
+    let _other = job.clone();
+}
+```
+
+An `Arc` clone adds an owner of the same allocation. The inner type needs no `Clone` impl.
+
+```rust,run
+use std::sync::Arc;
+struct Job;
+fn main() {
+    let job = Arc::new(Job);
+    let other = Arc::clone(&job);
+    assert!(Arc::ptr_eq(&job, &other));
+    assert_eq!(Arc::strong_count(&job), 2);
+}
+```
 
 ## Disjoint access to one collection
 

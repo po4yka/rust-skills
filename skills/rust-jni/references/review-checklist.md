@@ -10,6 +10,7 @@ reference it links; the reason for each rule is there.
       hand-typed name matches the `llvm-nm -D` output.
 - [ ] Every export body is one guard. Declare `JNI_OnLoad` as `pub unsafe extern "system" fn`.
       Document its `*mut jni::sys::JavaVM` input in `# Safety` and return `JNI_ERR` on failure.
+      Failure logging and error disposal run inside the panic guard.
 - [ ] No discarded `Err` from `call_method`, `throw*`, or
       `attach_current_thread*` followed by another JNI call. Throw, then return,
       is correct.
@@ -24,8 +25,8 @@ reference it links; the reason for each rule is there.
       describes.
 - [ ] Every loop that creates Java objects runs inside `with_local_frame`.
 - [ ] Hot-path bytes do not cross as `JByteArray`.
-- [ ] Session-handle calls are serialized on the JVM side, and blocking
-      behaviour is unchanged.
+- [ ] Each JVM owner keeps one private handle. Destroy from a callback
+      defers release. Each native operation holds a live session reference.
 - [ ] If the platform requires the JVM to act on a native socket (for example
       `VpnService.protect`), every affected socket passes that path before first
       use.

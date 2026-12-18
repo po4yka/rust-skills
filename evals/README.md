@@ -94,10 +94,13 @@ The CLI prints `Ablation: defaulting to with-without` when it loads the plugin. 
 workflow writes the same manifest, runs the same command on `workflow_dispatch` with pinned model
 IDs, and fails when the result names no plugin.
 
-What a green result proves: on that client, model, and catalog commit, a natural request loads
-the skill and the answer carries its verifier. What it does not prove: behavior on Codex, Cursor,
-or another client; behavior with all 51 skills installed when the client truncates its listing
-(the suite loads the whole plugin, so it measures the full listing); or performance on skills outside the cases.
+The CLI threshold applies to the verifier score. Check `skill-fired` separately.
+For each plugin case the workflow requires a Boolean verdict for each run with
+the plugin and at least one call to the expected skill. It reports the call
+count in each arm. An unavailable indicator gives no evidence of a call.
+A correct answer can pass the rubric without a call. A call alone does not
+show that the agent used the advice. Limit conclusions to the cases, client,
+model and catalog commit under test.
 
 ## `outcome/`: the work itself
 
@@ -207,10 +210,15 @@ uv run --with pyyaml python3 evals/outcome/cross_agent.py report --out "$OUT"
   the probe checks differs by client. It reads the initial inventory for Claude and the returned
   list of names for Codex. An incomplete answer fails the probe. What stays in both arms alike: Claude's built-in skills and the skills that the account syncs, and
   Codex's built-in skills.
-- The owning-skill count uses successful Skill and file-read tool results. Shell evidence requires
-  a successful single-file `cat`, `head`, `tail`, or `sed -n` display with output. Other shell
-  forms can undercount reads. The report recalculates older counts from recorded events when
-  it has the catalog snapshot. Runs without this evidence stay out of the load denominator.
+- The report counts runs with each type of evidence for the owning skill.
+  A successful `Skill` call counts as an invocation. A read needs a matching
+  body line from the frozen file in the output. A header or a truncated
+  excerpt without such a match counts as partial. A failed or empty read is
+  unknown. One run can have several types. The parser recognizes `Read`,
+  `cat`, `nl -ba`, `head`, `tail`, `sed -n` and simple display pipelines.
+  It cannot infer use from a file path or reconstruct arbitrary shell code.
+  The report recalculates old counts from the snapshot and recorded events.
+  It excludes runs without the required evidence from the denominator.
 - Routes. The children get a built environment with no API key, base-URL override, or
   cloud-provider route, and a neutral git identity with signing off. `preflight` refuses a shell
   that has a route. Cost fields are the CLIs' estimates; they do not measure subscription quota.

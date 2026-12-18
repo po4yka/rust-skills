@@ -15,16 +15,30 @@ lock. Do not let every application instance race to migrate on startup. Give
 the runner a finite lock wait and statement timeout. Record the applied
 version, checksum, start time, finish time, and failure.
 
-Use this order for a rolling deployment:
+For a rolling deployment, keep one source of truth until the cutover.
 
-1. **Expand:** add nullable columns, tables, indexes, or compatible constraints.
-2. **Backfill:** update old rows in bounded batches that can resume.
-3. **Switch:** deploy code that reads the new form and stops depending on the
-   old form. Dual-write only when the transition needs it.
-4. **Verify:** prove backfill completion and new-code adoption with queries and
-   metrics.
-5. **Contract:** remove old columns, constraints, indexes, and compatibility
-   code in a later deployment.
+1. **Expand.** Add the new representation without breaking old readers or writers.
+2. **Synchronize.** Cover every writer before you copy the first batch.
+   Use a database trigger, atomic writes from all deployed versions, or a
+   change log with a replay position. Include inserts, updates and deletes.
+   A new binary alone cannot cover a writer that still runs the old binary.
+3. **Backfill.** Copy rows in bounded, resumable batches. Use a version check
+   or read and update the current row in one statement. A stale batch must
+   not overwrite a newer value or restore a deleted row.
+4. **Verify.** Drain old writers or fence them at the database. Apply all
+   changes through the cutover position. Check missing, extra and mismatched
+   rows in a consistent snapshot. Keep synchronization active through the
+   switch, or pause writes until it finishes.
+5. **Switch.** Change readers only after the checks pass. Keep both forms
+   current while a rollback can restore old readers.
+6. **Contract.** Verify adoption. Remove obsolete fields and synchronization
+   in a later deployment after the rollback window closes.
+
+Test with two connections. Pause the copy after one batch. Use the old writer
+to update a copied row, delete another row and insert a row behind the copy
+cursor. Resume twice.
+Compare both representations before the first new read. Disable synchronization
+in the negative test and require the comparison to block the switch.
 
 Do not add a required column with no safe value while old binaries still write
 the table. Do not rename or drop an object while old binaries still use it.

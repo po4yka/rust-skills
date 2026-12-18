@@ -105,21 +105,30 @@ impl JobRegistry {
         Ok(cancellation)
     }
 
-    /// Throwing path. The worker calls it at start and picks up a pre-cancel.
-    pub fn register(&self, job_id: &str) -> Result<Arc<JobCancellation>, &'static str> {
+    /// Bind this worker to the original reservation, even if the id is reused.
+    fn register<'a>(&'a self, job_id: &'a str, token: &Arc<JobCancellation>)
+        -> Result<Worker<'a>, &'static str>
+    {
         let mut entries = self.entries.lock().map_err(|_| "job registry poisoned")?;
         Self::reap_expired(&mut entries);
         let entry = entries.get_mut(job_id).ok_or("job id not reserved")?;
+        if !Arc::ptr_eq(&entry.cancellation, token) {
+            return Err("stale reservation");
+        }
         if entry.running {
             return Err("job already running");
         }
         entry.running = true;
-        Ok(Arc::clone(&entry.cancellation))
+        Ok(Worker { registry: self, job_id, cancellation: Arc::clone(token) })
     }
 
-    /// Non-throwing. Runs on launch failure, on every worker exit, and in `Drop`.
-    pub fn release(&self, job_id: &str) {
-        self.lock_recovered().remove(job_id);
+    fn release(&self, job_id: &str, token: &Arc<JobCancellation>, running: bool) {
+        let mut entries = self.lock_recovered();
+        if entries.get(job_id).is_some_and(|entry| {
+            entry.running == running && Arc::ptr_eq(&entry.cancellation, token)
+        }) {
+            entries.remove(job_id);
+        }
     }
 
     // Entries are independent and no critical section runs foreign code, so a
@@ -134,10 +143,22 @@ impl JobRegistry {
     }
 }
 
+struct Worker<'a> {
+    registry: &'a JobRegistry,
+    job_id: &'a str,
+    cancellation: Arc<JobCancellation>,
+}
+
+impl Drop for Worker<'_> {
+    fn drop(&mut self) {
+        self.registry.release(self.job_id, &self.cancellation, true);
+    }
+}
+
 pub struct LaunchReservation<'a> {
     registry: &'a JobRegistry,
     job_id: String,
-    pub cancellation: Arc<JobCancellation>,
+    cancellation: Arc<JobCancellation>,
     committed: bool,
 }
 
@@ -145,6 +166,10 @@ impl<'a> LaunchReservation<'a> {
     pub fn new(registry: &'a JobRegistry, job_id: &str) -> Result<Self, &'static str> {
         let cancellation = registry.reserve(job_id)?;
         Ok(Self { registry, job_id: job_id.to_owned(), cancellation, committed: false })
+    }
+
+    pub fn token(&self) -> Arc<JobCancellation> {
+        Arc::clone(&self.cancellation)
     }
 
     /// Call only after the worker launch succeeds.
@@ -156,7 +181,7 @@ impl<'a> LaunchReservation<'a> {
 impl Drop for LaunchReservation<'_> {
     fn drop(&mut self) {
         if !self.committed {
-            self.registry.release(&self.job_id);
+            self.registry.release(&self.job_id, &self.cancellation, false);
         }
     }
 }
@@ -170,33 +195,44 @@ fn main() {
         let _held = registry.entries.lock().unwrap();
         handle.cancel_job();
     }
-    let worker = registry.register("job-1").unwrap();
-    assert!(worker.flag.load(Ordering::Acquire));
+    let worker = registry.register("job-1", &handle).unwrap();
+    assert!(worker.cancellation.flag.load(Ordering::Acquire));
 
-    // Only the first worker may acquire a reservation. It still receives cancellation.
     let active = registry.reserve("active").unwrap();
-    let first_worker = registry.register("active").unwrap();
-    assert!(matches!(registry.register("active"), Err("job already running")));
-    assert!(!first_worker.flag.load(Ordering::Acquire));
+    let first = registry.register("active", &active).unwrap();
+    assert!(matches!(registry.register("active", &active), Err("job already running")));
     active.cancel_job();
-    assert!(first_worker.flag.load(Ordering::Acquire));
-    registry.release("active");
+    assert!(first.cancellation.flag.load(Ordering::Acquire));
+    drop(first);
 
-    // A stale handle only signals its own allocation, even after ID reuse.
+    // An expired launch cannot claim or delete its replacement, even before start.
+    let old = LaunchReservation::new(&registry, "active").unwrap();
+    registry.lock_recovered().get_mut("active").unwrap().reserved_at -= RESERVATION_TTL;
     let replacement = registry.reserve("active").unwrap();
     active.cancel_job();
-    assert!(!replacement.flag.load(Ordering::Acquire));
-    registry.release("active");
-    assert!(registry.register("never-reserved").is_err());
+    old.token().cancel_job();
+    assert!(matches!(registry.register("active", &old.token()), Err("stale reservation")));
+    drop(old);
+    let current = registry.register("active", &replacement).unwrap();
+    assert!(!current.cancellation.flag.load(Ordering::Acquire));
+    replacement.cancel_job();
+    assert!(current.cancellation.flag.load(Ordering::Acquire));
+    drop(current);
+    assert!(registry.register("never-reserved", &handle).is_err());
     assert_eq!(registry.lock_recovered().len(), 1);
     assert!(matches!(registry.reserve("job-1"), Err("duplicate job id")));
     assert!(registry.reserve(&"x".repeat(MAX_JOB_ID_BYTES + 1)).is_err());
 
-    // A failed launch drops the guard and releases the entry.
+    // A failed launch drops the guard. A successful launch transfers cleanup.
     drop(LaunchReservation::new(&registry, "job-2").unwrap());
-    assert!(registry.register("job-2").is_err());
-    LaunchReservation::new(&registry, "job-3").unwrap().commit();
-    assert!(registry.register("job-3").is_ok());
+    assert!(!registry.lock_recovered().contains_key("job-2"));
+    let launch = LaunchReservation::new(&registry, "job-3").unwrap();
+    let token = launch.token();
+    launch.commit();
+    let running = registry.register("job-3", &token).unwrap();
+    registry.lock_recovered().get_mut("job-3").unwrap().reserved_at -= RESERVATION_TTL;
+    assert!(matches!(registry.reserve("job-3"), Err("duplicate job id")));
+    drop(running);
 
     // Poison the lock. Non-throwing paths still work; throwing paths report it.
     let _ = std::thread::scope(|s| {
@@ -208,7 +244,8 @@ fn main() {
     });
     assert!(registry.entries.is_poisoned());
     handle.cancel_job();
-    registry.release("job-1");
+    drop(worker);
+    assert!(registry.lock_recovered().is_empty());
     assert!(matches!(registry.reserve("job-4"), Err("job registry poisoned")));
 }
 ```
@@ -216,7 +253,9 @@ fn main() {
 Points that matter:
 
 - `reserve` runs before the worker is launched. A later `cancel` sets the
-  reserved flag, and `register` picks it up when the worker starts.
+  reserved flag. Pass the returned handle with the request to the worker.
+  Compare it with the entry under the registry lock in both `register` and
+  `release`. Reuse of an id does not grant access to a new reservation.
 - Export the returned `Arc<JobCancellation>` as a UniFFI object. Its `cancel_job()`
   method only stores to the atomic. A stale handle cannot reach a different job.
 - Limit the encoded id size as well as the entry count. The two limits bound
@@ -263,14 +302,21 @@ Call it:
 
 ### Partial output cleanup
 
-The worker owns cleanup. Create a unique sibling file with `create_new(true)`.
+The worker owns cleanup. Use two private sibling directories on one volume.
+Only the engine can change their entries. Create both before accepting jobs.
+Reject device names, streams and other reserved names for the target OS.
+Do not accept a caller-supplied root or links between the directories.
+Keep the stage outside the set of permitted output paths. Accept a single
+file name under the output directory. An output can then have the same name as
+a live staging file, even on a case-insensitive filesystem.
+Create each staging file with `create_new(true)`.
 Keep that file open and write through its handle. Give `render_into` a
 `&mut File` or `&mut impl Write`, not a path that it reopens. This preserves
 exclusive creation. Use a destination directory whose entries untrusted code
 cannot replace.
 
 The runnable model uses only the standard library. It keeps the old output on
-cancel, separates jobs with the same file stem, and removes its temporary file
+cancel, isolates overlapping file names, and removes its temporary file
 when either rendering or the final rename fails:
 
 ```rust,run
@@ -293,14 +339,9 @@ struct PartialOutput {
 }
 
 impl PartialOutput {
-    fn create(target: &Path) -> io::Result<Self> {
-        let parent = target.parent().filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+    fn create(stage: &Path) -> io::Result<Self> {
         for _ in 0..128 {
-            let path = candidate(parent);
-            if path.file_name() == target.file_name() {
-                continue; // even a generated-looking target stays separate
-            }
+            let path = candidate(stage);
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => return Ok(Self { path, file: Some(file), committed: false }),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -321,13 +362,18 @@ impl Drop for PartialOutput {
 }
 
 fn render_to<E>(
-    target: &Path,
+    root: &Path,
+    name: &Path,
     render: impl FnOnce(&mut File) -> Result<(), E>,
 ) -> Result<(), E>
 where
     E: From<io::Error>,
 {
-    let mut partial = PartialOutput::create(target)?;
+    if name.file_name() != Some(name.as_os_str()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a file name").into());
+    }
+    let target = root.join("output").join(name);
+    let mut partial = PartialOutput::create(&root.join("stage"))?;
     render(partial.file.as_mut().expect("new temporary file is open"))?;
     drop(partial.file.take());
     fs::rename(&partial.path, target)?;
@@ -341,58 +387,100 @@ fn main() -> io::Result<()> {
         let path = candidate(&std::env::temp_dir());
         fs::create_dir(&path).ok().map(|()| path)
     }).expect("create test directory");
-    let target = root.join("report.part");
+    let stage = root.join("stage");
+    let output = root.join("output");
+    fs::create_dir(&stage)?;
+    fs::create_dir(&output)?;
+    let target = output.join("report.part");
     fs::write(&target, b"previous output")?;
 
-    let result: io::Result<()> = render_to(&target, |file| {
+    let result: io::Result<()> = render_to(&root, Path::new("report.part"), |file| {
         file.write_all(b"partial")?;
         Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
     });
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
     assert_eq!(fs::read(&target)?, b"previous output");
-    assert_eq!(fs::read_dir(&root)?.count(), 1); // cancellation removed its temp
+    assert_eq!(fs::read_dir(&output)?.count(), 1);
+    assert_eq!(fs::read_dir(&stage)?.count(), 0); // cancellation removed its temp
 
     // A stale candidate is never truncated; creation retries a new name.
-    let collision = root.join(format!(".render-{}-{}.part", std::process::id(),
+    let collision = stage.join(format!(".render-{}-{}.part", std::process::id(),
         NEXT_TEMP.load(Ordering::Relaxed)));
     fs::write(&collision, b"another operation")?;
-    let retried = PartialOutput::create(&target)?;
+    let retried = PartialOutput::create(&stage)?;
     assert_ne!(retried.path, collision);
     assert_eq!(fs::read(&collision)?, b"another operation");
     drop(retried);
     fs::remove_file(collision)?;
 
-    // Two live operations with the same stem own separate, exclusive files.
-    let png = root.join("image.png");
-    let jpg = root.join("image.jpg");
-    let first = PartialOutput::create(&png)?;
-    let second = PartialOutput::create(&jpg)?;
+    // Two live operations own different files, and exclusive creation still holds.
+    let first = PartialOutput::create(&stage)?;
+    let second = PartialOutput::create(&stage)?;
     assert_ne!(first.path, second.path);
-    assert_ne!(first.path, png);
-    assert_ne!(second.path, jpg);
     assert_eq!(OpenOptions::new().write(true).create_new(true).open(&first.path)
         .unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     drop((first, second));
-    assert_eq!(fs::read_dir(&root)?.count(), 1);
+    assert_eq!(fs::read_dir(&stage)?.count(), 0);
 
-    render_to(&png, |file| file.write_all(b"png"))?;
-    render_to(&jpg, |file| file.write_all(b"jpg"))?;
-    assert_eq!(fs::read(&png)?, b"png");
-    assert_eq!(fs::read(&jpg)?, b"jpg");
+    // Interleave two jobs. B targets the exact name of A's live staging file
+    // or a case alias. Cancel each job separately as well as committing both.
+    for upper in [false, true] {
+        for (cancel_a, cancel_b) in [(false, false), (true, false), (false, true)] {
+            let serial = NEXT_TEMP.load(Ordering::Relaxed);
+            let mut name = format!(".render-{}-{serial}.part", std::process::id());
+            if upper { name.make_ascii_uppercase(); }
+            let b = output.join(&name);
+            let a = Path::new("image.png");
+            let result: io::Result<()> = render_to(&root, a, |file| {
+                file.write_all(b"A")?;
+                assert!(!b.exists());
+                let second: io::Result<()> = render_to(&root, Path::new(&name), |other| {
+                    other.write_all(b"B")?;
+                    if cancel_b { return Err(io::ErrorKind::Interrupted.into()); }
+                    Ok(())
+                });
+                assert_eq!(second.err().map(|e| e.kind()), cancel_b.then_some(io::ErrorKind::Interrupted));
+                if cancel_a { return Err(io::ErrorKind::Interrupted.into()); }
+                Ok(())
+            });
+            assert_eq!(result.err().map(|e| e.kind()), cancel_a.then_some(io::ErrorKind::Interrupted));
+            assert_eq!(output.join(a).exists(), !cancel_a);
+            assert_eq!(b.exists(), !cancel_b);
+            if !cancel_a {
+                assert_eq!(fs::read(output.join(a))?, b"A");
+                fs::remove_file(output.join(a))?;
+            }
+            if !cancel_b {
+                assert_eq!(fs::read(&b)?, b"B");
+                fs::remove_file(b)?;
+            }
+            assert_eq!(fs::read_dir(&stage)?.count(), 0);
+        }
+    }
+    for bad in ["", "..", "../stage/name", "sub/file"] {
+        let result: io::Result<()> = render_to(&root, Path::new(bad), |_| panic!("invalid name"));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+
+    for (name, data) in [("image.png", b"png"), ("image.jpg", b"jpg")] {
+        render_to(&root, Path::new(name), |file| file.write_all(data))?;
+        assert_eq!(fs::read(output.join(name))?, data);
+    }
 
     // A failed commit also drops the temporary file and preserves the target.
-    let directory = root.join("existing-directory");
+    let directory = output.join("existing-directory");
     fs::create_dir(&directory)?;
-    assert!(render_to(&directory, |file| file.write_all(b"cannot replace directory")).is_err());
+    assert!(render_to(&root, Path::new("existing-directory"), |file| file.write_all(b"cannot replace directory")).is_err());
     assert!(directory.is_dir());
-    assert_eq!(fs::read_dir(&root)?.count(), 4);
+    assert_eq!(fs::read_dir(&output)?.count(), 4);
+    assert_eq!(fs::read_dir(&stage)?.count(), 0);
     fs::remove_dir_all(root)?;
     Ok(())
 }
 ```
 
 In the engine, implement `From<std::io::Error>` for the core error, then call
-`render_to(target, |file| render_into(file, flag, listener))`. The callback
+`render_to(root, name, |file| render_into(file, flag, listener))`. The callback
 checks cancellation and returns the core error. Flush any `BufWriter` before
 it returns success; a flush error must prevent the rename. `Drop` also cleans
 up after an unwinding panic. Removal is best effort if the filesystem fails.
@@ -469,7 +557,7 @@ fun export(request: ExportRequest): Flow<ExportProgress> = callbackFlow {
     }
     launch(Dispatchers.Default) {
         try {
-            engineCall { engine.export(request.toFfi(), listener) }
+            engineCall { engine.export(request.toFfi(), listener, cancellation) }
             close()
         } catch (e: Exception) {
             close(e) // The mapper returns a domain exception or CancellationException.
@@ -525,7 +613,7 @@ private fun EngineException.toDomain(): Exception = when (this) {
 - An `else` arm is dead code. The generated reader throws
   `RuntimeException("invalid error enum value, something is very wrong!!")`
   for an unknown variant index before any `EngineException` exists.
-- `engineCall` maps a Rust panic (`InternalException`) and a reader's
+- `engineCall` maps an `InternalException` (panic or argument conversion) and a reader's
   `RuntimeException` to the engine-bug bucket. It preserves `CancellationException`
   during a suspend call, such as `engineCall { engine.exportAsync(request.toFfi()) }`.
 - The mapper lives in the engine wrapper module. Nothing above it imports a
@@ -589,7 +677,7 @@ actor EngineClient {
         }
         Thread {
             do {
-                _ = try ffi.export(request: request.toFfi(), listener: listener)
+                _ = try ffi.export(request: request.toFfi(), listener: listener, cancellation: cancellation)
                 continuation.finish()
             } catch {
                 continuation.finish(throwing: EngineClient.map(error))
@@ -718,7 +806,7 @@ single-protocol test suite misses.
 | Stale handle | Release a job, reserve again, and cancel the old handle. | Only the old flag changes. |
 | Reservation limits | Reserve an oversized id and more than the active-job limit. | Both fail and total key bytes and entry count stay bounded. |
 | Launch failure | Reserve an id, then fail before the worker starts. | Rust launch: the launch guard removes the entry immediately. Host launch that never starts: the entry is reaped after the TTL. |
-| Abandoned reservation | Reserve without register or release, advance past the TTL, then reserve again. | The stale entry is reaped and capacity becomes available. |
+| Abandoned reservation | Reserve, advance past the TTL and reserve the same id. Start the old worker and drop its launch guard. | The old token fails. The new worker still starts and sees its own cancel signal. |
 | Poisoned registry | Call a test-only export, behind a `cfg` or a Cargo feature, that panics while it holds the registry lock. Then call `cancel_job` and `reserve_job` from the Kotlin and Swift smoke tests. | `cancel_job` returns normally, and `reserve_job` throws a typed error in the engine-bug bucket. No `InternalException`, no Swift fatal error. The Rust registry test covers `release` after poison. |
 | Swift early exit | Keep the stream alive and leave the loop after one event. | Scope cleanup signals cancel and the worker exits. |
 | Cancel while waiting | Cancel the consuming task or Kotlin collection while it waits for progress. | The termination handler signals the job and its worker exits. |

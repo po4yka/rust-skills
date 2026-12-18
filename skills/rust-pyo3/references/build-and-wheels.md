@@ -2,6 +2,7 @@
 
 Contents:
 
+- Decode errors
 - Interpreter selection
 - The link mode
 - abi3, abi3t, and the version floor
@@ -14,6 +15,56 @@ Contents:
 The facts are for pyo3 0.30.1 and maturin 1.16.0 (2026-11-12). The maturin
 commands ran on x86_64 Linux with CPython 3.9, 3.13, and 3.14t. The macOS and
 Windows notes come from the pyo3 0.30.1 guide and were not run.
+
+## Decode errors
+
+[PyO3 0.29 removed three conversions](https://pyo3.rs/v0.30.1/migration.html).
+Keep the original input until conversion finishes. Use the UTF-8 helper with
+`str::Utf8Error`. Neither `FromUtf16Error` nor `DecodeUtf16Error` gives the
+byte range. Track the offset during decoding. For `String::from_utf16` errors,
+locate the invalid sequence in the original units before constructing the error.
+Count both units in a valid surrogate pair. Pass the original byte order,
+bytes, start, exclusive end and reason to the Python exception.
+
+```rust
+use pyo3::{exceptions::PyUnicodeDecodeError, prelude::*, types::PyBytes};
+
+fn utf8<'a>(py: Python<'_>, bytes: &'a [u8]) -> PyResult<&'a str> {
+    std::str::from_utf8(bytes)
+        .map_err(|e| PyUnicodeDecodeError::new_err_from_utf8(py, bytes, e))
+}
+
+// The caller located a lone surrogate at this byte offset in UTF-16LE input.
+fn lone_surrogate(py: Python<'_>, bytes: &[u8], start: usize) -> PyErr {
+    PyUnicodeDecodeError::new_err((
+        "utf-16-le", PyBytes::new(py, bytes).unbind(), start, start + 2, "unpaired surrogate",
+    ))
+}
+
+#[test]
+fn error_byte_ranges() {
+    Python::initialize();
+    Python::attach(|py| {
+        let bad = [0x61, 0xff];
+        let pair = [0x3d, 0xd8, 0x00, 0xde, 0x00, 0xd8, 0x41, 0x00];
+        for (err, original, encoding, start, end) in [
+            (utf8(py, &bad).unwrap_err(), &bad[..], "utf-8", 1, 2),
+            (lone_surrogate(py, &pair, 4), &pair[..], "utf-16-le", 4, 6),
+        ] {
+            assert!(err.is_instance_of::<PyUnicodeDecodeError>(py));
+            let value = err.value(py);
+            assert_eq!(value.getattr("encoding").unwrap().extract::<String>().unwrap(), encoding);
+            assert_eq!(value.getattr("object").unwrap().extract::<Vec<u8>>().unwrap(), original);
+            assert_eq!(value.getattr("start").unwrap().extract::<usize>().unwrap(), start);
+            assert_eq!(value.getattr("end").unwrap().extract::<usize>().unwrap(), end);
+        }
+    });
+}
+```
+
+Run `cargo test --locked error_byte_ranges` with libpython available.
+Also pass both inputs to the installed module. Check the same exception
+attributes to cover the actual decoder and Python entry point.
 
 ## Interpreter selection
 

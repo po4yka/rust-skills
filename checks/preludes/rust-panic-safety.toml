@@ -14,20 +14,6 @@ setup = '''
 let mut state: State = todo!();
 '''
 
-[[block]]
-file = "rust-panic-safety/references/boundary-patterns.md"
-section = "The guard pattern: hand-rolled C ABI"
-block = 1
-items = '''
-pub enum Error {
-    InvalidInput,
-    Io(std::io::Error),
-}
-fn render_into(buf: &mut [u8]) -> std::result::Result<(), Error> {
-    todo!()
-}
-'''
-
 # references/boundary-patterns.md
 
 [[block]]
@@ -68,34 +54,6 @@ fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
 
 [[block]]
 file = "rust-panic-safety/references/boundary-patterns.md"
-section = "Out-parameters"
-block = 1
-items = '''
-#[repr(i32)]
-pub enum Status {
-    Ok = 0,
-    InvalidInput = -1,
-    NotFound = -2,
-    Io = -3,
-    Busy = -4,
-    Panic = -99,
-}
-pub enum Error {
-    InvalidInput,
-}
-fn measure(bytes: &[u8]) -> std::result::Result<usize, Error> {
-    todo!()
-}
-fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
-    let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)));
-    if let Err(payload) = second {
-        let _leaked = std::mem::ManuallyDrop::new(payload);
-    }
-}
-'''
-
-[[block]]
-file = "rust-panic-safety/references/boundary-patterns.md"
 section = "Callbacks that foreign code invokes"
 block = 1
 items = '''
@@ -124,61 +82,6 @@ fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
         let _leaked = std::mem::ManuallyDrop::new(payload);
     }
 }
-'''
-
-[[block]]
-file = "rust-panic-safety/references/boundary-patterns.md"
-section = "Async work behind a synchronous boundary"
-block = 1
-items = '''
-#[repr(i32)]
-pub enum Status {
-    Ok = 0,
-    InvalidInput = -1,
-    NotFound = -2,
-    Io = -3,
-    Busy = -4,
-    Panic = -99,
-}
-pub enum SessionError {
-    TaskPanicked,
-    Cancelled,
-}
-pub struct Session {
-    runtime: tokio::runtime::Runtime,
-    poisoned: std::sync::atomic::AtomicBool,
-}
-impl Session {
-    async fn run(&self) -> std::result::Result<(), SessionError> {
-        todo!()
-    }
-}
-fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
-    let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)));
-    if let Err(payload) = second {
-        let _leaked = std::mem::ManuallyDrop::new(payload);
-    }
-}
-'''
-
-[[block]]
-file = "rust-panic-safety/references/boundary-patterns.md"
-section = "Async work behind a synchronous boundary"
-block = 2
-items = '''
-pub enum SessionError {
-    TaskPanicked,
-    Cancelled,
-}
-fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
-    let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)));
-    if let Err(payload) = second {
-        let _leaked = std::mem::ManuallyDrop::new(payload);
-    }
-}
-'''
-setup = '''
-let handle: tokio::task::JoinHandle<u64> = todo!();
 '''
 
 # references/jni-boundary.md

@@ -6,17 +6,15 @@ license: BSD-3-Clause
 
 # Rust Error Handling
 
-This skill owns error-type design and propagation in a library and in an application: the
-type a function returns, the source chain, context, conversion with `?`, and how the program
-reports a failure. Facts about crates are for thiserror 2.0.21 and anyhow 1.0.104 on Rust
-1.99.1.
+Crate versions here are thiserror 2.0.21 and anyhow 1.0.104 on Rust 1.99.1.
 
 Other skills own the neighbors. The `rust-discipline` skill owns `unwrap` and `expect` and the
 `#[non_exhaustive]` rule. The `rust-code-style` skill owns the rustdoc `# Errors` section. The
 `rust-cli` skill owns the process exit-code table and stderr output. The `rust-panic-safety`
 skill owns panics at an FFI boundary; the `ffi-error-progress-cancel` skill owns error shapes
-across FFI. Install those skills, or, without them, map each error at an FFI boundary to a
-stable `code()` string and catch each panic with `std::panic::catch_unwind`.
+across FFI. Map ordinary failures to stable `code()` values. `catch_unwind` catches
+only unwinding panics on the current thread. Guard payload disposal too.
+With `panic = "abort"` the process stops. Test both [in a child process](references/main-and-logs.md#test-the-panic-strategy).
 
 ## Gotchas
 
@@ -77,8 +75,8 @@ caller can then only print the message or guess a type to downcast to.
   one enum per module or per operation family, so a function returns only variants it can
   produce. Use one enum per crate when the crate is small or its operations share most failures.
   Do not build a crate-wide enum in which each function produces 2 of 15 variants.
-- **Context lives in fields.** Put the data a reader needs (path, key, id) in the variant, and
-  the cause in a `#[source]` field. thiserror 2.0.21 formats a `PathBuf` field with `{path}`.
+- **Context lives in fields.** Keep the field name and `#[source]`. Omit raw input,
+  private paths and credentials from messages and context.
 - **Display.** Write a short lowercase message with no trailing period, and leave the source out
   of it. This is the std convention and a catalog default.
 - **Thread-safe.** Keep every error `Send + Sync + 'static`. Assert it once per public type.
@@ -91,20 +89,18 @@ caller can then only print the message or guess a type to downcast to.
   error codes.
 
 ```rust
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConfigError {
-    #[error("cannot read the config file {path}")]
+    #[error("cannot read the config file")]
     Read {
-        path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("invalid port {value:?}")]
+    #[error("invalid port")]
     Port {
-        value: String,
         #[source]
         source: std::num::ParseIntError,
     },
@@ -118,9 +114,9 @@ const _: () = {
 
 pub fn load_port(path: &Path) -> Result<u16, ConfigError> {
     let text = std::fs::read_to_string(path)
-        .map_err(|source| ConfigError::Read { path: path.to_path_buf(), source })?;
+        .map_err(|source| ConfigError::Read { source })?;
     let value = text.trim();
-    value.parse().map_err(|source| ConfigError::Port { value: value.to_owned(), source })
+    value.parse().map_err(|source| ConfigError::Port { source })
 }
 ```
 
@@ -149,9 +145,9 @@ use std::path::Path;
 
 pub fn port(path: &Path) -> anyhow::Result<u16> {
     let text = std::fs::read_to_string(path)
-        .with_context(|| format!("cannot read {}", path.display()))?;
+        .context("cannot read the config file")?;
     let line = text.lines().next().context("the file is empty")?;
-    line.trim().parse().with_context(|| format!("invalid port {line:?}"))
+    line.trim().parse().context("invalid port")
 }
 
 pub fn is_missing(err: &anyhow::Error) -> bool {
@@ -169,8 +165,8 @@ pub fn is_missing(err: &anyhow::Error) -> bool {
 - Report once, at the boundary that decides what happens next: `main`, a request handler, a
   task supervisor. Default: a layer either returns the error or logs it, not both, because a
   log-and-return prints one failure several times.
-- For a person, print the whole chain on one line: `{err:#}` for `anyhow::Error`, or a loop over
-  `source()` for any other error. `{err}` prints only the outer message.
+- For a person, print a safe diagnostic. Use `{err:#}` or walk `source()` only when
+  every layer is safe to disclose. Test with a marker in the invalid input.
 - For a machine, expose a stable code, not the message. Match on a variant or a `code()`
   string, never on `Display` text, which a wording fix changes.
 - In `main`, return `std::process::ExitCode`, or a type that implements

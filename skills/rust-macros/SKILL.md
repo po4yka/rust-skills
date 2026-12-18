@@ -30,7 +30,7 @@ E0658 on stable ([messages](references/declarative-macros.md#nightly-macro-synta
 
 | Symptom or task | Section |
 | --- | --- |
-| `error: cannot find macro ... in this scope` | [Scope is textual](#scope-is-textual) |
+| `error: cannot find macro ... in this scope` | [Textual and path lookup](#textual-and-path-lookup) |
 | E0425 or E0433 in another crate from an exported macro, or `this error originates in the macro` on a caller's type | [Emit absolute paths](#emit-absolute-paths) |
 | E0425 with a macro-hygiene note, or E0428 from two invocations | [Hygiene stops at bindings](#hygiene-stops-at-bindings) |
 | `is followed by` after a fragment specifier, `missing fragment specifier`, `no rules expected` when forwarding, or `recursion limit reached while expanding` | [Fragment specifiers](#fragment-specifiers) |
@@ -98,10 +98,10 @@ invocation in the defining crate, and on private macros only with
 `warn-unsafe-macro-metavars-in-private-macros = true` in `clippy.toml`. A downstream
 `#![forbid(unsafe_code)]` does not reject your expansion: the macro crate owns its soundness.
 
-## Scope is textual
+## Textual and path lookup
 
-A `macro_rules!` definition must come **before** its use, and a macro in `mod a` is invisible in
-`mod b`. Default: `pub(crate) use name;` after the definition, and call it by path. Do not use
+Textual lookup requires an earlier definition. For path lookup, re-export with
+`pub(crate) use name;` after the definition. A path call can precede the module. Do not use
 `#[macro_export]` inside one crate: it makes public API. Read
 [references/declarative-macros.md](references/declarative-macros.md#textual-scope) for the
 messages and other ways to widen the scope.

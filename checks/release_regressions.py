@@ -47,6 +47,7 @@ def environment(root: Path, *, registry_cache: bool = False) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in allowed}
     cargo_home = root / "cargo-home"
     env.update(CARGO_TARGET_DIR=str(root / "target"), CARGO_TERM_COLOR="never",
+               CARGO_BUILD_JOBS=str(min(2, int(os.environ.get("CARGO_BUILD_JOBS", "2")))),
                CARGO_HOME=str(cargo_home))
     if registry_cache:
         # Share cached packages, not global Cargo config or credentials. Run
@@ -154,6 +155,66 @@ local_api = { package = "provider", version = "=0.0.0", optional = true }
                             "--target", "all", "-i", name, "--prefix", "none", "--format", "{lib}"])
         require(tree.stdout.splitlines() == expected, f"unexpected reverse tree for {name}: {tree.stdout}")
     print("  Cargo workspace graph: patched optional target edge and unused member pass", flush=True)
+
+
+def cargo_lock_and_target(root: Path) -> None:
+    package(root, "host-generator")
+    cargo(root, ["generate-lockfile", "--offline"])
+    old_lock = (root / "Cargo.lock").read_bytes()
+    package(root / "member", "added")
+    with (root / "Cargo.toml").open("a") as manifest:
+        manifest.write('[workspace]\nmembers = ["member"]\n')
+    args = ["metadata", "--locked", "--offline", "--format-version", "1"]
+    declared = json.loads(cargo(root, [*args, "--no-deps"]).stdout)
+    require(declared["resolve"] is None and {p["name"] for p in declared["packages"]} == {"added", "host-generator"},
+            "metadata did not list both packages without resolving")
+    cargo(root, args, error="--locked")
+    require((root / "Cargo.lock").read_bytes() == old_lock, "--locked wrote to a stale lock")
+    cargo(root, ["generate-lockfile", "--offline"])
+    actual = json.loads(cargo(root, args).stdout)
+    require(len(actual["resolve"]["nodes"]) == 2, "fresh lock failed to resolve both packages")
+
+    # The generator must run on the host even in a mobile workspace.
+    write(root, ".cargo/config.toml", '[build]\ntarget = "aarch64-linux-android"\n')
+    write(root, "src/main.rs", 'fn main() { println!("{}", std::env::consts::ARCH); }\n')
+    common = ["--locked", "--offline", "--target", "host-tuple"]
+    result = cargo(root, ["rustc", *common, "--lib", "--crate-type", "cdylib", "--message-format=json"])
+    artifacts = [json.loads(line) for line in result.stdout.splitlines()]
+    [library] = [Path(f) for e in artifacts if e["reason"] == "compiler-artifact"
+                 and "cdylib" in e["target"]["crate_types"] for f in e["filenames"]
+                 if Path(f).suffix in (".so", ".dylib", ".dll")]
+    host = run(["rustc", f"+{AFTER}", "-vV"], root).stdout.split("host: ")[1].splitlines()[0]
+    require(library.is_file() and host in library.parts, f"wrong host library: {library}")
+    executable = cargo(root, ["run", *common, "--bin", "host-generator"])
+    require(executable.stdout.strip() == host.split("-")[0], "generator did not run on host")
+    print("  Cargo: stale lock, full resolution and host generator under build.target pass", flush=True)
+
+
+def cargo_feature_edges(root: Path) -> None:
+    package(root, "edges", "pub fn normal() -> bool { shared::enabled() }\n")
+    package(root / "shared", "shared", 'pub fn enabled() -> bool { cfg!(feature = "normal") }\n')
+    with (root / "shared/Cargo.toml").open("a") as manifest:
+        manifest.write("[features]\nnormal=[]\nbuild=[]\ninactive=[]\ndev=[]\n")
+    with (root / "Cargo.toml").open("a") as manifest:
+        manifest.write('''[dependencies]
+shared = { path = "shared", features = ["normal"] }
+[build-dependencies]
+shared = { path = "shared", features = ["build"] }
+[dev-dependencies]
+shared = { path = "shared", features = ["dev"] }
+[target.'cfg(windows)'.dependencies]
+shared = { path = "shared", features = ["inactive"] }
+''')
+    write(root, "build.rs", "fn main() { assert!(!shared::enabled()); }\n")
+    write(root, "examples/call.rs", "fn main() { assert!(edges::normal()); }\n")
+    cargo(root, ["generate-lockfile", "--offline"])
+    for target, normal in (("--lib", ["normal"]), ("--examples", ["dev", "normal"])):
+        result = cargo(root, ["build", target, "--locked", "--offline", "--message-format=json"])
+        artifacts = [json.loads(line) for line in result.stdout.splitlines()]
+        features = sorted(sorted(e["features"]) for e in artifacts
+                          if e["reason"] == "compiler-artifact" and e["target"]["name"] == "shared")
+        require(features == [["build"], normal], f"wrong features for {target}: {features}")
+    print("  Cargo features: distinct build, normal, dev and inactive target edges pass", flush=True)
 
 
 def cargo_lints(root: Path) -> None:
@@ -339,18 +400,23 @@ global-min-publish-age = "3 days"
     print("  Cargo cooldown: real sparse registry, old/fresh/missing age, one-command exception, and locked version pass", flush=True)
 
 
-def loom(root: Path) -> None:
-    shutil.copytree(FIXTURES / "loom", root)
+def locked_subset(root: Path) -> dict[str, str]:
     shutil.copy2(HERE / "Cargo.lock", root / "Cargo.lock")
     env = environment(root, registry_cache=True)
-    env["RUSTFLAGS"] = "--cfg loom --check-cfg=cfg(loom) --check-cfg=cfg(broken)"
     # Prune the copied workspace lock without downloading packages for inactive
     # targets or optional features. metadata resolves their full package data;
     # metadata --no-deps does not update the lock at all.
     cargo(root, ["update", "--offline", "--workspace"], env=env)
     reference = {(p["name"], p["version"]) for p in tomllib.loads((HERE / "Cargo.lock").read_text())["package"]}
     selected = {(p["name"], p["version"]) for p in tomllib.loads((root / "Cargo.lock").read_text())["package"]}
-    require(selected <= reference, f"loom resolved versions outside the harness lock: {selected - reference}")
+    require(selected <= reference, f"resolved versions outside the harness lock: {selected - reference}")
+    return env
+
+
+def loom(root: Path) -> None:
+    shutil.copytree(FIXTURES / "loom", root)
+    env = locked_subset(root)
+    env["RUSTFLAGS"] = "--cfg loom --check-cfg=cfg(loom) --check-cfg=cfg(broken)"
     cargo(root, ["test", "--offline", "--locked"], env=env)
     result = cargo(root, ["test", "--offline", "--locked"], env={**env, "RUSTFLAGS": env["RUSTFLAGS"] + " --cfg broken"},
                    error="assertion `left == right` failed")
@@ -372,6 +438,8 @@ def main() -> int:
                 compiler(root / "compiler")
             if args.suite in ("all", "cargo"):
                 cargo_patched_member(root / "patched-member")
+                cargo_lock_and_target(root / "lock-and-target")
+                cargo_feature_edges(root / "feature-edges")
                 cargo_lints(root / "lints")
                 cargo_artifacts(root / "artifacts")
                 cargo_cooldown(root / "cooldown")

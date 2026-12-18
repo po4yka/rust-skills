@@ -75,13 +75,13 @@ macro metadata in the binary, which `cfg` can change: reject `cfg` and `cfg_attr
 items with a source gate, or generate and version separate bindings for each API.
 
 ```bash
-cargo rustc --locked --profile release --crate-type cdylib -p <ffi-crate> --lib
-cargo run --locked -p <ffi-crate> --features cli --bin uniffi-bindgen -- \
+cargo rustc --locked --target host-tuple --release --crate-type cdylib -p <ffi-crate> --lib --message-format=json
+cargo run --locked --target host-tuple -p <ffi-crate> --features cli --bin uniffi-bindgen -- \
   generate <host library> --language kotlin --language swift --no-format --out-dir <tmp>
 ```
 
-Wrap generation in one checked-in script with a `--check` mode (the default: generate into a
-temporary directory, `diff`, exit non-zero on a difference) and a `--write` mode. To prove
+Use `compiler-artifact.filenames` for the host library (Cargo 1.100.1).
+Script both modes. Default to `--check` (diff temporary output). Use `--write` to update. To prove
 target independence, run `--check` with each unstripped shipping library
 (`target/<triple>/<profile>/lib<crate_name>.so` or `.a`) as input: a stripped `.so`, such as
 the one inside an APK, gives no metadata.

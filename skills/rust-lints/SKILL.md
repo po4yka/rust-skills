@@ -46,7 +46,9 @@ cargo fmt --all -- --check
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items --all-features
 cargo nextest run --locked --workspace --all-features  # without cargo-nextest: cargo test
 cargo test --locked --workspace --all-features --doc   # nextest does not run doctests
-cargo deny --config deny.toml --locked check  # when dependencies, Cargo.lock, or deny.toml change
+# For dependency, Cargo.lock or deny.toml changes, check the CI pin first.
+cargo deny --version
+cargo deny --config deny.toml --locked check  # cargo-deny 0.20+
 ```
 
 Read [references/gate-details.md](references/gate-details.md) for the reason behind each rule
@@ -118,7 +120,7 @@ too-many-arguments-threshold = 6      # default 7; skips extern fns, see referen
 disallowed-methods = [
   { path = "std::mem::forget",  reason = "use ManuallyDrop and document the Drop semantics" },
   { path = "std::env::set_var", reason = "not thread-safe; set it before threads start" },
-  { path = "std::ptr::read",    reason = "use ptr::read_unaligned for byte buffers from I/O or FFI" },
+  { path = "std::ptr::read",    reason = "decode checked bytes or copy a valid packed Copy field" },
   # Catalog default, not a Rust rule (the `rust-code-style` skill).
   { path = "std::iter::Iterator::for_each", reason = "use a `for` loop for side effects" },
 ]
@@ -149,7 +151,8 @@ edition migration or when `cargo fmt --check` fails on a file that looks formatt
 ## `deny.toml`
 
 `cargo deny --config deny.toml --locked check` (cargo-deny 0.20.0 or later) is the supply-chain
-part of the gate, and the `rust-security` skill owns its policy and triage.
+part of the gate. On 0.19 use `cargo deny --locked check --config deny.toml`.
+An argument error means the check did not run. The `rust-security` skill owns the `deny.toml` policy.
 
 ## Crate-level attributes
 

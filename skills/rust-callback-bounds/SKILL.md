@@ -35,7 +35,7 @@ Every quoted diagnostic comes from rustc 1.98.1, edition 2024, on aarch64-apple-
 
 ## Pick the bound from the return type
 
-Read the row that matches what the callback returns. The argument is always `&T`.
+Select the bound by return type.
 
 | The callback returns | Write this bound | Accepts a bare closure |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Read the row that matches what the callback returns. The argument is always `&T`
 | A borrow of the argument | `impl for<'a> Fn(&'a T) -> &'a K`, plus `K: ?Sized` | Yes |
 | A composite over `'a` your signature can name | `impl for<'a> FnMut(&'a T) -> Reverse<&'a str>` | Yes |
 | An output that stays a type parameter over `'a` | Your own trait with RPITIT, or with a GAT | No. Pass a named unit struct |
-| An async result, awaited on the caller's task | `impl AsyncFn(&T) -> R` (Rust 1.85+) | Yes, as `async \|o\| ..`. `\|o\| async move { .. }` fails, annotated or not (Rust 1.99.1) |
+| An async result, awaited on the caller's task | `impl AsyncFn(&T) -> R` (Rust 1.85+) | Use `async \|o\| ..` for a future that borrows `o`. An ordinary closure can compute owned data first |
 | A future that must be `Send` because the task that awaits it is spawned (`tokio::spawn`), or a callback stored as `Box<dyn ..>` | `impl for<'a> Fn(&'a T) -> Pin<Box<dyn Future<Output = R> + Send + 'a>>` | Yes, when the body is `Box::pin(async move { .. })` |
 
 `AsyncFn` has no stable way to bound its future as `Send`, and `Box<dyn AsyncFn(&T) -> R>` is
@@ -154,8 +154,8 @@ fn main() {
 Do not add a macro crate for this, and do not write a per-type `force_hrtb`. The turbofish is
 needed only when the surrounding call leaves `In` or `Out` ambiguous.
 
-Only an `Fn`, `FnMut`, or `FnOnce` obligation supplies the expectation. With the bound on your
-own trait (`where for<'a> F: MyTrait<&'a T>`), **every** closure form fails, annotated or not.
+A custom bound (`for<'a> F: MyTrait<&'a T>`) may lack the expectation that ties a
+closure's output borrow to its input.
 Pass a named `fn`, whose item type is already higher-ranked, or wrap the closure in
 `hrtb_ref(..)`. Read [hrtb-diagnostics.md](references/hrtb-diagnostics.md) when you need the
 worked examples and the full diagnostics.

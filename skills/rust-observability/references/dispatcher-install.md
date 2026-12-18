@@ -68,6 +68,7 @@ Each linked copy of the `log` crate allows one global logger. Each of these inst
 - `SubscriberInitExt::try_init()` and `init()`, and the `fmt` builder's
   `tracing_subscriber::fmt()...try_init()` and `init()`, while the default
   `tracing-log` feature of `tracing-subscriber` is on.
+  On a second install, `try_init()` returns `Err`. Propagate the error.
   `SubscriberInitExt::init()` panics with "failed to set global default
   subscriber". The `fmt` builder's `init()` panics with "Unable to install
   global subscriber".
@@ -99,7 +100,19 @@ when it drops, the writer thread stops and later events are lost.
 
 ## Test the install
 
-Cover this with one process-level test. Put it alone in its own integration-test
+Run this duplicate-install probe in its own process with unwinding enabled.
+
+```rust
+use tracing_subscriber::util::SubscriberInitExt;
+
+fn main() {
+    tracing_subscriber::registry().try_init().unwrap();
+    assert!(tracing_subscriber::registry().try_init().is_err());
+    assert!(std::panic::catch_unwind(|| tracing_subscriber::registry().init()).is_err());
+}
+```
+
+Cover the bootstrap with one process-level test. Put it alone in its own integration-test
 file: the test binary shares one global dispatcher, and `cargo test` runs all
 tests of one file in one process. cargo-nextest, when installed, runs each test
 in its own process.
@@ -135,7 +148,8 @@ different part of an event.
   stays machine-readable. In a CLI, keep the layer off unless an environment
   filter is set. The layer renders untrusted text: use `tracing-subscriber`
   0.3.20 or later, which escapes ANSI sequences in logged values
-  (RUSTSEC-2025-0055), and gate advisories with
+  (RUSTSEC-2025-0055). Check `cargo deny --version` for cargo-deny 0.20.0+
+  before this syntax. A parse error gives no result. Run
   `cargo deny --config deny.toml --locked check advisories`, or
   `cargo audit --deny warnings` without cargo-deny.
 

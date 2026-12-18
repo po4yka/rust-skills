@@ -48,25 +48,22 @@ Commit the new `Cargo.lock` with the port.
 | Claim | Check | A pass does not prove |
 | --- | --- | --- |
 | The port matches the original's tests | Every ported test passes; the count equals the original's | Behavior that no original test covers |
-| The port matches the original on real input | A recorded comparison (below) | Inputs outside the recorded corpus |
+| The port matches the original on the approved corpus | A recorded comparison (below) | Inputs outside the recorded corpus |
 | The port matches a reference that a test can call in-process (a C library, an earlier Rust version) | The differential fuzz target of the `rust-test-tools` skill | Inputs that the fuzzer did not reach |
 | Output order and formatting match | A byte comparison of whole outputs, not a parsed comparison | Locale or terminal effects of the original |
 
 ### A recorded comparison
 
-Run the original once on a corpus, store each input with its output, and make a Rust test replay
-them. This works for any source language, including one that the Rust test cannot call:
-
-1. Collect 30 to 100 inputs: real ones from logs or fixtures, plus the edge cases of the
-   inventory. Add non-ASCII text, empty input, the largest and smallest numbers, and negative
-   numbers for every division or modulo.
-2. Run the original on each input, and record the exact command and the original's version in
-   `PORTING.md`.
-3. Store each input and output as a golden file pair, and add one test that runs the Rust entry
-   point on each input and compares bytes. The `rust-test-tools` skill owns the golden layout,
-   the `-text` attribute that keeps line endings exact, and the scrubbing of volatile fields.
-4. Regenerate an output file only by running the original again, never from the port: a blessed
-   Rust output is no longer an oracle.
+1. Use synthetic or approved inputs. Anonymize any log samples **before** replay.
+   Include non-ASCII text, empty input, numeric limits and negative divisors.
+2. Run the original on those inputs. Record its version and a reproducible command
+   without credentials in `PORTING.md`.
+3. Check inputs, outputs and commands for secrets and personal identifiers before
+   saving golden pairs. Replace sensitive inputs and regenerate outputs from the
+   original. Scrubbing volatile fields alone does not protect private data.
+4. Compare Rust output byte for byte with each golden. Use `-text` to keep line
+   endings exact. The `rust-test-tools` skill owns the layout. Never bless the port
+   as its own oracle.
 
 ## Traps that change output
 
@@ -80,7 +77,7 @@ Each row is a difference that a test written from the Rust side does not catch.
 | Output lines come in a different order | Python `dict` and JavaScript `Map` keep insertion order; `HashMap` does not | A `Vec` of pairs or `indexmap::IndexMap` when order is observable; `BTreeMap` only when the original sorts |
 | Input that the original accepts is rejected | `str::parse` rejects surrounding whitespace and `_`; Python `int()` accepts both, C `strtol` skips leading space and stops at the first bad character | Trim, or write the original's rule out in one function and test it |
 | A line count differs | `str::lines` splits on `\n` and `\r\n` only; Python `splitlines()` also splits on a lone `\r`, `\x0b`, `\x0c`, `\x1c`, `\x85`, `\u2028`, and more | Split on the original's separator set when the input can hold them |
-| Fields appear or vanish | Python `split()` with no argument is `split_whitespace`; `split(' ')` keeps empty fields | Match the call, not the name |
+| Fields appear or vanish | Python `split()` also splits on U+001C–U+001F | Add these to `char::is_whitespace` and skip empty fields. Keep empties for `split(' ')` |
 | A debug build panics where the original wrapped | Go integers and C unsigned integers wrap; Rust panics on overflow in debug builds | `wrapping_*` where the original wraps by contract; `checked_*` where input can be large; `i128` or a big-integer crate for Python `int` |
 | Equal items swap places | `sort_unstable*` is not stable; Python `sorted` and JavaScript `sort` (ES2019+) are | `sort_by_key` or `sort_by` |
 | JavaScript sorts `[10, 9, 1]` as `[1, 10, 9]` | The default JavaScript sort compares strings | Port the comparison that the original really used, then record it as a preserved quirk |

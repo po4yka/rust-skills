@@ -491,27 +491,57 @@ error[E0119]: conflicting implementations of trait `MustNotImplDrop` for type `S
 
 ## Pinned destruction without a macro
 
-For a hand-written address-sensitive type, put the real destructor body in an inner function that
-takes the pin. The signature then stops you from moving a field out:
+A `Pin<&mut T>` still allows `get_mut` when `T: Unpin`. Use `PhantomPinned`
+for this address-sensitive type. Record the address only after pinning.
+Keep the assertion outside `Drop`. A pinned parent does not automatically pin
+its fields. Decide which fields have structural pinning before projecting.
 
 ```rust,run
-use std::pin::Pin;
+use std::{cell::Cell, marker::PhantomPinned, pin::Pin};
 
-struct Conn { id: u32 }
+struct Conn<'a> {
+    address: Cell<*const Self>,
+    stayed_put: &'a Cell<bool>,
+    _pin: PhantomPinned,
+}
 
-impl Drop for Conn {
+impl Drop for Conn<'_> {
     fn drop(&mut self) {
-        // SAFETY: the value is never used again after `drop` returns.
+        // SAFETY: Drop keeps self in place through destruction. No field moves.
         inner_drop(unsafe { Pin::new_unchecked(self) });
 
-        fn inner_drop(this: Pin<&mut Conn>) {
-            // The real destructor body. It cannot move a field out.
-            assert!(this.id > 0);
+        fn inner_drop(this: Pin<&mut Conn<'_>>) {
+            let conn = this.as_ref().get_ref();
+            conn.stayed_put.set(std::ptr::eq(conn.address.get(), conn));
         }
     }
 }
 
-fn main() { drop(Conn { id: 1 }); }
+fn main() {
+    let stayed_put = Cell::new(false);
+    let conn = Box::pin(Conn {
+        address: Cell::new(std::ptr::null()),
+        stayed_put: &stayed_put,
+        _pin: PhantomPinned,
+    });
+    conn.address.set(conn.as_ref().get_ref());
+    drop(conn);
+    assert!(stayed_put.get());
+}
+```
+
+Safe code cannot extract `&mut Conn` from this pin.
+
+```rust,compile_fail,E0277
+use std::{marker::PhantomPinned, pin::Pin};
+
+struct Conn { _pin: PhantomPinned }
+
+fn inner_drop(this: Pin<&mut Conn>) {
+    let _: &mut Conn = this.get_mut();
+}
+
+fn main() {}
 ```
 
 ## repr(packed): only one crate rejects it

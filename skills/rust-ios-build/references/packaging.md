@@ -172,9 +172,32 @@ otool -l <xcframework>/ios-arm64/libnative_core.a \
 - Every `minos` and `version` value is at or below the app minimum. The
   prebuilt `std` objects keep the rustc default, which is correct.
 
-Use `nm -gU` on a slice to confirm that the public C symbol exists before you
-debug Swift imports. Use the Xcode link map when a required Rust symbol is
-absent or duplicated.
+Check each architecture in each archive. Plain `nm -gU` can select only the
+host architecture. Set `archive` to the slice archive. Set `expected` to a
+file with one required C function symbol per line, including the leading
+underscore. Sort it with `LC_ALL=C sort -u`.
+
+```bash
+set -euo pipefail
+export LC_ALL=C
+test -s "${expected:?}"
+archs=$(lipo -archs "${archive:?}")
+test -n "$archs"
+for arch in $archs; do
+    symbols=$(nm -arch "$arch" -gU "$archive" |
+        awk 'NF >= 3 && $(NF-1) == "T" {print $NF}' | sort -u)
+    missing=$(printf '%s\n' "$symbols" | comm -23 "$expected" -)
+    if [ -n "$missing" ]; then
+        printf '%s missing symbols:\n%s\n' "$arch" "$missing" >&2
+        exit 1
+    fi
+done
+```
+
+Compare the architectures with the shipping matrix. Test a universal archive
+with one required function missing only from the non-host architecture.
+The check must name that architecture and symbol. Use the Xcode link map
+when a required Rust symbol is absent or duplicated.
 
 Link a minimal Swift host. Then inspect the executable that Xcode produced.
 `vtool` rejects a static archive with "file is not mach-o", and a static
