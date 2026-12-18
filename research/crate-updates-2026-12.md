@@ -30,4 +30,11 @@ The default Kotlin package was `uniffi.boundary_core`. Swift output included
 With per-crate `uniffi.toml`, the Kotlin package and Swift module followed
 `bindings.kotlin.package_name` and `bindings.swift.module_name`.
 
+The generated Swift and Kotlin JNA consumers returned 42 for `increment(41)`.
+The Kotlin consumer used JNA 5.17.0 and JDK 21. Change both Rust types to
+`i64` and rebuild only the library. On a fresh JVM, the old binding raised
+`ExceptionInInitializerError` with `UniFFI API checksum mismatch` on its first
+call, before the explicit initialization call. The stack traced the check to
+`UniffiLib` initialization.
+
 These host checks do not cover Android devices, iOS, or the experimental JNI generator.
