@@ -65,5 +65,5 @@ The `uniffi-boundary` skill owns the exported surface (proc-macros, no UDL).
 Generate, check in, and gate the bindings as the `uniffi-packaging-versioning`
 skill describes: the in-crate generator behind the `cli` feature,
 `--no-format`, and a `--check` script. On Kotlin, call
-`uniffiEnsureInitialized()` once at startup, or a stale binding runs without a
-checksum error.
+`uniffiEnsureInitialized()` once at startup to detect stale signatures early.
+UniFFI 0.33.0 also calls it when the generated JNA library object initializes.

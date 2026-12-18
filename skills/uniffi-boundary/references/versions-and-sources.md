@@ -2,7 +2,7 @@
 
 ## Version floor
 
-The catalog examples target UniFFI 0.32.x. The proc-macro surface changes between minor
+The catalog examples target UniFFI 0.33.0. The proc-macro surface changes between minor
 versions. When `Cargo.lock` pins a `uniffi` version below the floor of a row, use the older
 form or upgrade. The `uniffi-packaging-versioning` skill owns the upgrade.
 

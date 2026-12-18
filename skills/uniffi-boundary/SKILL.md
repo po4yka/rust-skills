@@ -14,8 +14,8 @@ packaging, and version pins; `rust-jni` and `rust-swift-ffi` own a hand-written 
 
 ## Version floor
 
-The examples target UniFFI 0.32.x; Kotlin consumers need 0.32.1 or later. Read
-`references/versions-and-sources.md` when `Cargo.lock` pins `uniffi` below 0.32, or for the
+The examples target UniFFI 0.33.0; Kotlin consumers need 0.32.1 or later. Read
+`references/versions-and-sources.md` when `Cargo.lock` pins `uniffi` below 0.33, or for the
 primary UniFFI documentation.
 
 ## Scaffolding: proc-macros, no UDL

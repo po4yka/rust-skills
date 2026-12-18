@@ -39,10 +39,10 @@ A host `cargo test` proves none of these claims.
 
 Generated Kotlin and Swift embed one API checksum per exported function, constructor, and
 method, plus a contract version. Swift checks at the first call and calls `fatalError` on a
-mismatch. Kotlin on UniFFI 0.30.0 to 0.32.2 checks only inside `uniffiEnsureInitialized()`,
-which a single-crate binding never calls, so a stale binding runs without an error. Call
-`uniffiEnsureInitialized()` from the generated package once at startup, from the adapter
-module, before the first binding call. On a mismatch, read the cause of the first
+mismatch. In UniFFI 0.33.0, Kotlin JNA calls `uniffiEnsureInitialized()` when it
+initializes `UniffiLib`. Call it explicitly in the adapter at startup to detect skew
+before the first operation. Single-crate Kotlin bindings from 0.30.0 through 0.32.2
+need that explicit call to run the checks. On a mismatch, read the cause of the first
 `ExceptionInInitializerError`; the later `NoClassDefFoundError` is a follow-on, not R8 and not
 a missing JNA.
 
