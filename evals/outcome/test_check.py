@@ -76,9 +76,13 @@ class Lint(unittest.TestCase):
         return check.lint(cases, BUNDLES, SKILLS, root=self.root)
 
     def test_plugin_case_needs_its_bundle_owner_and_verifier(self):
-        for name in CASES["cases"]:
+        for name, entry in CASES["cases"].items():
+            bundle = name.split("-", 1)[0]
+            self.edit_yaml(f"[outcome, {bundle}, {entry['skill']}]", f"[{bundle}, trigger]", case=name)
             (self.root / name / "graders/tests.md").rename(self.root / name / "graders/cites-verifier.md")
         self.assertEqual(check.lint_plugin(self.root, BUNDLES), [])
+        self.edit_yaml("[lang, trigger]", "[test, trigger]", case="lang-one")
+        self.assertIn("expected tags [lang, trigger]", "\n".join(check.lint_plugin(self.root, BUNDLES)))
         (self.root / "test-one/case.yaml").unlink()
         (self.root / "lang-one/graders/cites-verifier.md").unlink()
         self.edit_yaml("rust-a", "rust-b", case="lang-one")

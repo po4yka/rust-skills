@@ -1,7 +1,7 @@
 # The GAT owner/element map in full
 
-Deep material for rung three of the ladder in `../SKILL.md`. Read that first. Rung three is
-exotic; take it only when the value set is open **and** the values borrow.
+Use rung three of the ladder in `../SKILL.md` only for an open set of types with
+non-`'static` borrows.
 
 Contents:
 

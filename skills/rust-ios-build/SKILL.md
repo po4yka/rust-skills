@@ -34,7 +34,7 @@ Do not build a dynamic library for an app when a static library is sufficient.
 | --- | --- | --- | --- |
 | Rust code compiles for iOS | `cargo check --locked --target aarch64-apple-ios` | While iterating | Link, package, or load path |
 | Each slice has the right platform and minimum OS | `otool -l` slice check in `references/packaging.md` | Every package build | That Swift can import the module |
-| The public C symbol exists | `nm -gU` on each slice | Every package build | That the header matches the symbol |
+| The public C symbol exists | `nm -arch <arch> -gU` for each `lipo -archs` entry in each slice | Every package build | That the header matches the symbol |
 | Swift imports, links, and calls Rust | Simulator smoke test | Every package build | Device architecture, signing, entitlement, or loader behavior |
 | The app records the right platform, minimum OS, and SDK | `vtool -show-build` and `otool -L` on the app | Release candidate | The minimum OS of objects inside the archive |
 | The device load path and signing work | Physical-device smoke test | Release candidate | Behavior on other OS versions |
@@ -54,7 +54,7 @@ look green.
 | --- | --- | --- |
 | `ld: building for 'iOS-simulator', but linking in object file (...) built for 'iOS'` | A device archive entered the simulator slice | Keep device and simulator archives as separate XCFramework inputs. |
 | `ld: warning: object file (...) was built for newer 'iOS-simulator' version (27.0) than being linked (17.0)` | `IPHONEOS_DEPLOYMENT_TARGET` was unset or stale for one object, often a `cc` build | Export the variable, rebuild in a fresh target directory, and repeat the `otool -l` slice check. Treat this warning as a failure. |
-| `Undefined symbols for architecture arm64` names the exported function | Header, symbol name, or archive is stale | Run `nm -gU`, compare the header, and rebuild all slices from one revision. |
+| `Undefined symbols for architecture arm64` names the exported function | Header, symbol name, or archive is stale | Run `nm -arch <arch> -gU`, compare the header, and rebuild all slices from one revision. |
 | Undefined `_Sec*`, `_CF*`, or C++ runtime (`__ZNSt...`, `___cxa_*`) symbols from a Rust dependency | A dependency needs a system framework or library, and a staticlib does not carry that link request | Run the `--print=native-static-libs` build and link each listed framework and library. |
 | `duplicate symbol '__R...'` in two `lib*.a` archives | Two Rust staticlibs in one app; `-all_load` or `-force_load` loads both `std` copies | Build one staticlib for the app. |
 | Swift reports `no such module` | Header or `module.modulemap` is absent from one slice | Inspect the selected slice and stage the same module files in every headers directory. |

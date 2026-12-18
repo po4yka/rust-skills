@@ -3,7 +3,33 @@
 Deep material for the rust-type-erasure skill: the programs behind its `Any`, `type_name`, and
 upcast rules. Quoted rustc output comes from rustc 1.98.1, edition 2024, aarch64-apple-darwin.
 
+- [The 'static bound fails at the caller](#the-static-bound-fails-at-the-caller)
+- [Two types share one type_name](#two-types-share-one-type_name)
+- [Upcast and downcast through a Box](#upcast-and-downcast-through-a-box)
+
 ## The 'static bound fails at the caller
+
+A literal has a static lifetime. Its reference can enter `Any`:
+
+```rust,run
+use std::any::Any;
+
+fn main() {
+    let value: Box<dyn Any> = Box::new("literal");
+    assert_eq!(value.downcast_ref::<&'static str>(), Some(&"literal"));
+}
+```
+
+A slice of a local string fails at the conversion:
+
+```rust,compile_fail,E0597
+use std::any::Any;
+
+fn main() {
+    let text = String::from("local");
+    let _value: Box<dyn Any> = Box::new(text.as_str());
+}
+```
 
 The bound on `put` compiles clean. The first failure is at the call site, and it blames a local:
 

@@ -73,14 +73,34 @@ stores a pointer as an integer and later reconstructs it. This is an explicitly 
 Document the exposure, keep the allocation alive, and test the path under Miri. Do not use an
 integer round trip as ordinary pointer arithmetic.
 
-`-Zmiri-strict-provenance` rejects every exposure (Miri nightly-2026-11-09):
+On nightly `5f4effd57`, `-Zmiri-strict-provenance` accepts address extraction
+with `ptr.expose_provenance()` or `ptr as usize`. It rejects an integer cast
+back to a pointer and `with_exposed_provenance`.
 
 ```text
 error: unsupported operation: integer-to-pointer casts and `ptr::with_exposed_provenance` are not supported with `-Zmiri-strict-provenance`
 ```
 
-Run the code that exposes provenance in a Miri job without that flag, and keep the strict job
-for the rest.
+Keep extraction in the strict job. Test only the unsupported reconstruction
+separately without this flag. Check the behavior again when nightly changes.
+
+Run this probe with `MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri run`.
+The numeric addresses agree. Use the original pointer to retain provenance.
+Replacing `ptr.with_addr(address)` with `std::ptr::with_exposed_provenance::<u32>(address)`
+should give the unsupported-operation diagnostic above on this nightly.
+
+```rust,run
+fn main() {
+    let value = 7_u32;
+    let ptr = &raw const value;
+    let address = ptr.expose_provenance();
+    assert_eq!(address, ptr as usize);
+    assert_eq!(address, ptr.addr());
+    let rebuilt = ptr.with_addr(address);
+    // SAFETY: Same provenance and address as the live, initialized value.
+    assert_eq!(unsafe { *rebuilt }, 7);
+}
+```
 
 Pointer-to-pointer casts preserve provenance. Pointer-to-integer-to-pointer conversions are the
 dangerous boundary. `transmute::<usize, *const T>` creates a pointer with no provenance at all,
@@ -94,7 +114,7 @@ and rustc warns on it since 1.91 (`integer_to_ptr_transmutes`); use `without_pro
 3. State which owner keeps the allocation alive.
 4. State when shared or exclusive access starts and ends.
 5. Keep storage as `MaybeUninit<T>` until the complete validity proof holds.
-6. Run the smallest test under Miri. A path that exposes provenance on purpose runs in a
+6. Run the smallest test under Miri. A path that reconstructs a pointer from an exposed address runs in a
    separate job without `-Zmiri-strict-provenance`. The `rust-sanitizers-miri` skill, when it is
    installed, owns the Miri flags; run the strict job with
    `MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri test --locked`.

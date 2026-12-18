@@ -12,7 +12,7 @@ types stay the same.
 
 ## Start with four facts
 
-Record these facts before you propose a fix:
+Record:
 
 1. Is each operand a place expression or a value expression?
 2. Which expression creates each temporary?
@@ -20,8 +20,7 @@ Record these facts before you propose a fix:
 4. Which edition and which minimum supported Rust version (MSRV) apply? Temporary scope and
    lifetime extension rules changed in several releases from 1.79 to 1.98.
 
-Then write the expected reservation, activation, and drop points. Prove them with a probe (see
-[Verification](#verification)).
+Probe reservation, activation, and drop points (see [Verification](#verification)).
 
 ## Triage
 
@@ -48,9 +47,18 @@ decides whether an operation moves from existing storage or creates a temporary.
 | Local, static, dereference, index, field | Yes | No |
 | Literal, arithmetic result, function call, constructor | No | Yes |
 | Parentheses | Keep the inner classification | Keep the inner classification |
-| Block tail | Depends on the tail expression | Depends on the tail expression |
+| Block `{ v }` | No | Yes, even when `v` is a place |
 
-Do not classify from the type. A `String` can be a local place or the value that a call returns.
+A block evaluates its last operand in value context. Parentheses preserve a place:
+
+```rust,compile_fail,E0382
+fn main() {
+    let v = String::new();
+    let _ = &(v); // borrows v
+    let _ = &{v}; // moves v
+    drop(v);
+}
+```
 
 ## Temporary scopes
 

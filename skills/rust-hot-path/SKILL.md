@@ -135,31 +135,25 @@ rewrite a writer or a reader: it holds the measurements, the `strip_eol` helper,
 
 ## Allocation rate
 
-**`Vec` does not double from 4.** The first non-zero capacity depends on the element size (8,
-4, or 1), and each growth then doubles: twenty `push` calls on a `Vec<u32>` cost four
-allocations. One `Vec::with_capacity(20)` costs one. **`reserve` applies the amortized policy on
-top of your request; `reserve_exact` does not.** Use `reserve_exact` when you know the final
-length and you are memory-bound. Use `try_reserve` when the size comes from untrusted input; the
-`rust-panic-safety` skill covers it.
+**Measure capacity.** `Vec` has no fixed growth factor. `reserve_exact` avoids
+deliberate over-allocation, but the allocator can return more space. Reserve the
+expected length once. Validate untrusted sizes and handle `try_reserve` failure.
+The `rust-panic-safety` skill covers `TryReserveError`.
 
-**`clone_from` reuses the destination buffer.** `a = b.clone()` allocates every time;
-`a.clone_from(&b)` writes into the buffer `a` already holds. The two look identical in review, so
-enable `clippy::assigning_clones` (`pedantic`, off under a plain `cargo clippy`). `Vec::clone()`
-also drops the reserve, so a clone never hands a pre-warmed buffer to another owner.
+**Reuse storage.** `a.clone_from(&b)` can reuse the destination. Measure it
+against `a = b.clone()`. Check `clippy::assigning_clones` in the `pedantic`
+group. A clone need not preserve spare capacity.
 
 Read [references/allocation-reduction.md](references/allocation-reduction.md) for the growth ladder, the `reserve` and `clone_from`
 probes, and the measured counts.
 
-**Keep one workhorse buffer.** Declare the buffer outside the loop and `clear` it at the top of
-each iteration. `clear` keeps the allocation; assigning a fresh collection throws it away. Do
-not call `shrink_to_fit` in such a loop: it reallocates every time, which turns a
-zero-allocation loop back into one allocation per iteration. It is a footprint tool, never a
-speed tool.
+**Keep a buffer across iterations.** Call `clear` before reuse. A
+`shrink_to_fit` call can cause a reallocation and force later growth.
+Use it when retained capacity matters. Check actual capacity afterwards.
 
-**Make `collect` exact.** A hand-written iterator's default `size_hint` is `(0, None)`, and an
-inexact adaptor such as `filter` loses the length, so `collect` runs the growth ladder (13
-allocations for 10,000 items, against 1). When you know the output length, use `with_capacity`
-plus `extend`. The `rust-iterator-impl` skill holds the `ExactSizeIterator` contract.
+**Size the result.** After `filter`, the lower bound of `size_hint` can be
+zero. If the output length is known, try `with_capacity` plus `extend`.
+The `rust-iterator-impl` skill covers the `ExactSizeIterator` contract.
 
 **Format into one reused buffer.** `format!` allocates a `String` per call. `write!` into one
 cleared buffer, or, for one integer, use `format_into` (Rust 1.98).

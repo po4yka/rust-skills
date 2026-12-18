@@ -45,11 +45,38 @@ Rules, once the crate MSRV is 1.85 or above:
 3. The `rust-callback-bounds` skill, when it is installed, owns the non-async `for<'a>` rules:
    a dependent output such as `-> &'a K` is legal in `Fn` sugar and needs no box.
 
-An async closure always captures its input arguments, because the returned future can use them.
-An ordinary closure does not capture an unused input. An async closure is also lending when the
-future borrows a capture, or when it reads a by-value capture without a dereference. A lending
-async closure does not implement `Fn` or `FnMut`; it implements only `FnOnce`. Do not add clones
-until a type probe shows which call trait the exact closure needs.
+Separate captures of the environment from borrows of a call argument.
+An async closure lends to its future if the future has a mutable capture or
+the closure captures by value without a dereference projection. In these cases
+it lacks `Fn` and `FnMut`. A shared borrow of the environment alone permits `Fn`.
+The argument is a separate issue. Compute the length before constructing the
+future to return one type for all input lifetimes.
+
+```rust
+use std::future::Future;
+
+fn needs_fn<F: Future<Output = usize>>(_: impl Fn() -> F) {}
+fn needs_async(_: impl for<'a> AsyncFn(&'a str) -> usize) {}
+
+fn main() {
+    let label = String::from("item");
+    needs_fn(async || label.len());
+    needs_async(|s: &str| {
+        let n = s.len();
+        async move { n }
+    });
+}
+```
+
+Moving the borrow into the future breaks this ordinary closure's lifetime bound.
+
+```rust,compile_fail
+fn needs_async(_: impl for<'a> AsyncFn(&'a str) -> usize) {}
+
+fn main() {
+    needs_async(|s: &str| async move { s.len() });
+}
+```
 
 ## A single Fut parameter rejects every borrowing async fn
 

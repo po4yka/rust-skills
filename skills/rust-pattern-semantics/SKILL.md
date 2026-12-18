@@ -61,7 +61,7 @@ an `if` or `while` condition does not.
 | --- | --- | --- |
 | Value is partly usable after destructuring | The pattern made a partial move | List moved and initialized fields |
 | Partial move fails only after adding `Drop` (E0509) | The destructor needs the whole value | Move `Drop` to a one-field guard, or `mem::take` the field. See [Partial moves](#partial-moves) |
-| Guard side effect occurs twice | Overlapping or-pattern alternatives both matched | Remove the side effect or split the arms |
+| Guard side effect occurs twice | Overlapping or-pattern alternatives both matched | Move the effect into the body or use disjoint patterns |
 | E0510, or E0594/E0596 with "immutable for the pattern guard" | The guard mutates or mutably borrows the scrutinee or a pattern binding | Move the mutation into the arm body. A signature change does not help |
 | Lock or borrow stays held inside the arm | The lock is in the `match` scrutinee or an `if let` guard | Copy the value out first. See [Guard temporaries](#guard-temporaries) |
 | Binding became `&T` after a refactor | Match ergonomics changed the default binding mode | Probe the binding type in the target edition |
@@ -189,9 +189,9 @@ temporary drops, on each edition.
 
 ## Or-patterns
 
-Every alternative must bind the same names with the same types and binding modes. Prefer one arm
-per case when alternatives need different guards or side effects. Use an or-pattern when the
-alternatives have the same binding contract and the same body.
+Every alternative must bind the same names with the same types and binding modes.
+Separate arms can still run the same effect twice when their patterns overlap and the
+first guard fails. Use an or-pattern for alternatives with the same bindings and body.
 
 ## Match exhaustiveness is a behavior decision
 

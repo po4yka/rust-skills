@@ -35,13 +35,13 @@ clean archive link does not prove that Swift can use it.
 | --- | --- | --- |
 | The header matches the exports | Regenerate with the pinned `cbindgen`, then `git diff --exit-code -- <header>` | An exported item changes |
 | Clang accepts the header | `printf '#include "<header>"\n' \| xcrun clang -fsyntax-only -Werror -I <dir> -x c -`, and `-x objective-c` | The header changes |
-| The archive defines each header function | `nm -gU <lib>.a` shows a `T _rs_...` line for every declared function | Before packaging |
+| The archive defines each header function | `nm -arch <arch> -gU <lib>.a` shows every required `T _rs_...` for each `lipo -archs` entry | Before packaging |
 | Swift imports and calls the real artifact | The consumer test below, with the app target's `SWIFT_VERSION`, `SWIFT_DEFAULT_ACTOR_ISOLATION`, and `SWIFT_APPROACHABLE_CONCURRENCY`, and in Swift 6 mode | The boundary changes |
 | Swift code that Rust reaches is not main-actor code | Review that each declaration Rust reaches is `nonisolated`; a clean build proves nothing | A wrapper or callback changes |
 | Callbacks and cancellation are race-free | The consumer test under Thread Sanitizer: `swift test --sanitize=thread`, or `xcodebuild test -enableThreadSanitizer YES` | A callback or cancel path changes |
 | The Swift use of Rust memory has no memory error | The consumer test under `swift test --sanitize=address`, or `xcodebuild test -enableAddressSanitizer YES` | A buffer, handle, or release path changes |
 | Rust buffer and handle code is sound | `cargo +nightly miri test --locked` with a Rust test callback that dereferences the context pointer; without the `miri` component, report it as not checked | Unsafe boundary code changes |
-| Every shipped slice works | A smoke test on each supported Apple slice, after `nm -gU` shows the symbol on each (`rust-ios-build` owns the lanes) | Before release |
+| Every shipped slice works | A smoke test on each supported Apple slice, after `nm -arch <arch> -gU` shows the symbol on each (`rust-ios-build` owns the lanes) | Before release |
 
 Keep a small Swift consumer test outside the generated artifact directory. It
 uses the application's import path and runs against the real release library or

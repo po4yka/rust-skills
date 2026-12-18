@@ -17,7 +17,7 @@ Contents:
 - `impl Trait` in argument position deletes the caller's turbofish
 - A generic bound breaks fn-pointer coercion
 - Callback bounds past the plain borrow
-- Store a callback as `Box<dyn Fn>`, not `Box<dyn FnMut>`
+- Choose the callback by receiver and thread
 - Monomorphisation cost, and the firewall
 - When `&String` and `&Vec<T>` are correct
 - The receiver is an argument too
@@ -297,12 +297,12 @@ is installed, has the worked example of the `for<'a> K::Out<'a>: Bound` failure.
 
 ---
 
-## Store a callback as `Box<dyn Fn>`, not `Box<dyn FnMut>`
+## Choose the callback by receiver and thread
 
 Each closure expression has its own anonymous type, so a `Vec<F>` cannot hold closures from two
-expressions, and `impl Fn` in a field fails with `E0562`. `Box<dyn FnMut(..)>` needs a unique
-borrow at the call, so `publish(&self)` fails with `E0596` and must become `&mut self`, which
-propagates to every caller and blocks sharing the owner behind an `Arc`.
+expressions, and `impl Fn` in a field fails with `E0562`. A direct call through
+`Box<dyn FnMut(..)>` needs a unique borrow. Use `FnMut` for exclusive access.
+For a local bus with `publish(&self)`, use `Fn`. Its captures can include `Cell`.
 
 ```rust
 pub struct Bus {
@@ -315,9 +315,53 @@ impl Bus {
 }
 ```
 
-The field carries an implicit `+ 'static` bound. Clone the captured data; do not add a lifetime
-parameter to the owner, and do not store `Weak` callbacks to dodge it: a `Weak` registration dies
-silently when the caller releases its `Arc`.
+The field has an implicit `+ 'static` bound. Move owned data into the closure.
+Use `Weak` for a back edge only when the caller keeps a strong owner and the bus
+handles expired registrations.
+
+An `Arc` cannot make a local callback thread-safe. Even a thread-safe closure
+loses its auto traits when the trait object omits them:
+
+```rust,compile_fail,E0277
+use std::sync::Arc;
+struct Bus(Box<dyn Fn()>);
+fn main() {
+    let bus = Arc::new(Bus(Box::new(|| {})));
+    std::thread::spawn(move || (bus.0)());
+}
+```
+
+For a shared bus, preserve both traits at registration and in storage.
+Use an atomic counter for this independent total. Use a lock for a compound update.
+
+```rust,run
+use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
+
+#[derive(Default)]
+struct Bus(Vec<Box<dyn Fn(u32) + Send + Sync>>);
+
+impl Bus {
+    fn subscribe(&mut self, f: impl Fn(u32) + Send + Sync + 'static) {
+        self.0.push(Box::new(f));
+    }
+    fn publish(&self, value: u32) {
+        for callback in &self.0 { callback(value); }
+    }
+}
+
+fn main() {
+    let total = Arc::new(AtomicU32::new(0));
+    let counter = Arc::clone(&total);
+    let mut bus = Bus::default();
+    bus.subscribe(move |n| { counter.fetch_add(n, Ordering::Relaxed); });
+    let bus = Arc::new(bus);
+    let worker = Arc::clone(&bus);
+    let handle = std::thread::spawn(move || worker.publish(2));
+    bus.publish(3);
+    handle.join().expect("worker returned");
+    assert_eq!(total.load(Ordering::Relaxed), 5);
+}
+```
 
 ---
 

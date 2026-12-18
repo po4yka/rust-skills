@@ -29,25 +29,43 @@ The stub strategies are in `references/ffi-stubs.md`.
 
 ## Dangling pointer after reallocation
 
-Any operation that can reallocate frees the old buffer. Every pointer derived
-before it dangles.
+A successful reallocation invalidates old pointers even when the numeric
+address stays the same. `with_capacity` promises a minimum. Fill to the actual
+capacity before the push. Run the invalid access only under Miri.
 
 ```rust
-// Wrong: the pointer is reused after a reallocation.
-let mut v: Vec<u32> = Vec::with_capacity(4);
-let ptr = v.as_ptr();
-v.extend([1, 2, 3, 4]);
-v.push(5);                  // Capacity exceeded: the buffer moves.
-let val = unsafe { *ptr };  // UB: the pointer is dangling.
-// Miri: memory access failed: allocN has been freed, so this pointer is dangling
+fn main() {
+    let mut v: Vec<u32> = Vec::with_capacity(4);
+    while v.len() < v.capacity() {
+        v.push(1);
+    }
+    let ptr = v.as_ptr();
+    v.push(2); // A full Vec of non-zero-sized elements must grow.
+    // BAD: The old allocation no longer exists.
+    let _stale = unsafe { *ptr };
+}
 ```
 
-```rust
-// Correct: derive the pointer after the last operation that can reallocate.
-let mut v: Vec<u32> = Vec::with_capacity(4);
-v.extend([1, 2, 3, 4, 5]);
-let ptr = v.as_ptr();       // Fresh pointer into the current buffer.
-let val = unsafe { *ptr };
+Use a control that appends within capacity and touches a different element.
+After growth obtain a fresh pointer. Compare both under `cargo +nightly miri run`.
+
+```rust,run
+fn main() {
+    let mut v = Vec::with_capacity(4);
+    v.push(1_u32);
+    let ptr = v.as_ptr();
+    assert!(v.len() < v.capacity());
+    v.push(2);
+    // SAFETY: No reallocation or mutation of the first element occurred.
+    assert_eq!(unsafe { *ptr }, 1);
+    while v.len() < v.capacity() {
+        v.push(3);
+    }
+    v.push(4);
+    let fresh = v.as_ptr();
+    // SAFETY: The first element is initialized in the current live allocation.
+    assert_eq!(unsafe { *fresh }, 1);
+}
 ```
 
 Same defect class:

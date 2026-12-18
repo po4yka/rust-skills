@@ -172,6 +172,37 @@ Never end the match with `_ => Ok(..)`. The queue already removed the entry, so 
 fake does not model passes as success, `faults.is_empty()` is true, and the test is a false
 green. Panic on every outcome the fake does not model.
 
+A silent peer needs a future that stays pending. Exercise the caller's deadline
+with paused Tokio time (`test-util`, `macros`, `time`, `sync` and `rt`). Substitute
+the production request function for `request`. Run `cargo test --locked peer_deadline`.
+An outer limit makes a missing inner timer fail. Check the elapsed time and the receiver drop on cancellation.
+
+```rust
+#[cfg(test)]
+mod tests {
+    use tokio::sync::oneshot;
+    use tokio::time::{Duration, Instant, timeout};
+
+    async fn request(peer: oneshot::Receiver<()>) -> Result<(), tokio::time::error::Elapsed> {
+        timeout(Duration::from_secs(3), peer).await?.expect("peer disconnected");
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn peer_deadline() {
+        let (peer, rx) = oneshot::channel();
+        let start = Instant::now();
+        let result = timeout(Duration::from_secs(5), request(rx)).await.expect("missing timer");
+        assert!(result.is_err());
+        assert_eq!(start.elapsed(), Duration::from_secs(3));
+        assert!(peer.is_closed());
+    }
+}
+```
+
+Both timers need a runtime thread that can poll. For a blocking poll, put a
+wall-clock limit on the test process in the runner or CI.
+
 ## Outcome selection
 
 Match the outcome to the real failure mode of the seam. A test that injects the wrong
@@ -180,7 +211,7 @@ failure mode proves nothing about production behavior.
 | Outcome | Simulates | Expected behavior under test |
 |---|---|---|
 | `Error` | An I/O or protocol error returned as `Err` | The caller maps it to its own error type and does not panic |
-| `Timeout` | A peer that never answers | The caller times out, releases resources, and reports a timeout |
+| `Timeout` | The transport returns `Err(TransportError::Timeout)` immediately | The caller maps a transport error. This does not test its own deadline |
 | `Drop` | A silently discarded message | The caller retries or reports loss, and does not hang forever |
 | `Reset` | A connection reset by the peer | The caller tears down state and can be restarted |
 | `MalformedPayload` | A well-formed call that returns corrupt bytes | The decoder returns `Err`, and does not panic or index out of bounds |

@@ -184,10 +184,31 @@ fn bench_async(c: &mut Criterion) {
 
 ## 6. Prove the benchmark measured something
 
-SKILL.md section 6 states the rule. Do not require a ratio near 10: cache effects make it
-superlinear, and fixed per-iteration overhead makes it sublinear. The evidence: LLVM rewrites
-`(0..n).sum()` into the closed form `n * (n - 1) / 2`, and a `black_box` on each end does not
-bring the loop back. Measured under `cargo +nightly bench`, `black_box` on both sides:
+Specify how the number of operations should change. Check the output on
+distinct inputs. A single indexed read can cost the same at both sizes.
+A scan can look flat when setup dominates. Move setup out of the timed loop.
+For a flat result on a scan, inspect optimized output with
+`cargo rustc --locked --release --lib -- --emit=asm` for the library routine
+or disassemble the benchmark binary for inlined code. Check whether loads and
+loop branches remain. Timing alone cannot establish that LLVM removed a loop.
+
+Count operations in a separate correctness test. Keep the counter out of the benchmark.
+
+```rust,run
+fn main() {
+    for n in [10_usize, 100] {
+        let input: Vec<_> = (1..=n).collect();
+        let mut reads = 0;
+        let mut read = |i: usize| { reads += 1; input[i] };
+        assert_eq!(read(n - 1), n);
+        assert_eq!((0..n).map(read).sum::<usize>(), n * (n + 1) / 2);
+        assert_eq!(reads, 1 + n);
+    }
+}
+```
+
+In one optimized build, LLVM replaced `(0..n).sum()` with `n * (n - 1) / 2`.
+A `black_box` on each end did not bring the loop back. Measured under `cargo +nightly bench`, `black_box` on both sides:
 `closed_form_2m` 0.58 ns/iter and `closed_form_20m` 0.57 ns/iter. A 10x input moved the time by 1.02x. The same 10x change on a
 pre-built `Vec<u64>` moved it 11.5x to 13.2x over four runs. A `black_box` inside the reduction,
 as in `(0..black_box(n)).map(black_box).sum::<u64>()`, does emit the loop again, but then the
@@ -223,9 +244,9 @@ fn main() {
 }
 ```
 
-The Criterion examples above pass every fixture through `black_box`. That guards against a
-discarded result. It does not guard against a folded loop. Apply this scaling check to each of
-them before you trust the number.
+The Criterion examples use `black_box` to discourage optimization.
+Check that each measured output depends on its input. Use the expected
+scaling and the generated code to interpret the result.
 
 ## 7. Gate benchmarks in CI
 

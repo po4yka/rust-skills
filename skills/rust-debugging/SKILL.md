@@ -29,15 +29,15 @@ device, go from logs to the tombstone or crash report, then symbolicate, and att
 | ``called `Option::unwrap()` on a `None` value`` | Unwrap on `None` | Find the optional field. Replace with `ok_or` plus `?`. |
 | ``called `Result::unwrap()` on an `Err` value`` | Unwrap on an error | Propagate with `?` and keep the source error. |
 | `index out of bounds: the len is N but the index is M` | Slice or `Vec` out of range | Check the index math against a length that came from input. |
-| `attempt to subtract with overflow` | Integer underflow with overflow checks on | Use `checked_sub` or `saturating_sub`. A release build wraps silently, so it is a bug either way. |
+| `attempt to subtract with overflow` | Checks are on, even in some release profiles | Use `checked_sub` or `saturating_sub`. Signed `MIN / -1` and `MIN % -1` panic even with checks off. |
 | `attempt to multiply with overflow` | Overflow in size math | Use `checked_mul` before you allocate. |
 | `panic in a function that cannot unwind` | A panic reached an `extern "C"` or `extern "system"` export with no guard | Guard the export (section 2). |
 | Signal 6 (SIGABRT) | Double panic, `abort()`, `panic = "abort"` (the `Abort message` holds the panic text), or an unguarded export (no `Abort message`; a `panic_cannot_unwind` frame after symbolication) | Read the tombstone `Abort message` when it is present. Check the export guards, then reproduce on the host. |
 | Signal 11 (SIGSEGV) | Null or dangling pointer, use-after-free in `unsafe` or in a C dependency | Symbolicate, then run the sanitizers of the SIGSEGV row in the table above. |
 | Signal 7 (SIGBUS) | Misaligned or invalid memory access, often a bad pointer cast | Audit the `unsafe` cast (the `rust-unsafe` skill). |
 | Process killed while it writes to a pipe or socket | SIGPIPE | On an iOS, Swift, or C host, ignore SIGPIPE during init (section 2). |
-| Kotlin `InternalException`, or a Swift error outside your error enum | Rust panic caught by the UniFFI guard | Fix the panic. Do not add a catch-all variant. |
-| Swift fatal error on a non-throwing UniFFI call | Panic in a non-throwing export | Make the export panic-free, or return `Result`. |
+| Kotlin `InternalException` or Swift error outside the enum | Argument conversion, binding mismatch or panic | Check entry into the Rust body (section 2). |
+| Swift fatal error on a non-throwing call | Unexpected UniFFI error | Inspect the status before `try!`. |
 | `JNI DETECTED ERROR IN APPLICATION` in logcat | Wrong JNI usage: stale local ref, wrong signature, missing exception check | Call `env.exception_check()` after each JNI call that can throw, and keep each local ref inside its call (the `rust-jni` skill). |
 | Frames print as `_RNv...` or `__RNv...` | The tool predates v0 mangling, the default since 1.97 | Upgrade the tool (binutils 2.36+, Linux perf 6.16+, newer than the perf of Ubuntu 24.04), or pipe through `rustfilt`. On macOS, use `c++filt -_`. |
 | A grep for `_ZN` finds nothing | v0 symbols start with `_R` (`__R` in Mach-O) | Grep `_R`. `#[no_mangle]` exports keep their literal names. |
@@ -103,7 +103,8 @@ rules and the device subscriber setup.
 ## 2. Panics at the FFI boundary
 
 The `rust-panic-safety` skill owns the guard and hook policy, and the `rust-jni` skill owns JNI
-export patterns; without them, wrap each export body in `std::panic::catch_unwind`.
+exports. With `panic = "unwind"`, guard each body with `std::panic::catch_unwind`.
+Handle a payload whose destructor can panic. An abort cannot be caught.
 
 - Since Rust 1.81, a panic that reaches an `extern "C"` or `extern "system"` function aborts the
   process with SIGABRT. The symbolicated backtrace has `core::panicking::panic_cannot_unwind`
@@ -114,20 +115,16 @@ export patterns; without them, wrap each export body in `std::panic::catch_unwin
 
 ### UniFFI panic and error propagation
 
-UniFFI generates the boundary guard. Read [references/ffi-boundary.md](references/ffi-boundary.md)
-for what Kotlin and Swift see for `Ok`, `Err`, and a panic in a throwing or a non-throwing export.
-
-- An exception that is not one of your declared variants is a Rust panic, not a handled error.
-- Do not add an `Internal` variant and expect panics to arrive in it. They do not. Convert the
-  failure into a real `Err` on the Rust side when the caller must handle it. Keep a non-throwing
-  export panic-free: return `Result<T, E>` with a `#[derive(uniffi::Error)]` enum (the
-  `uniffi-boundary` and `ffi-error-progress-cancel` skills own the mapping).
+Check generated bindings and checksums first. A failed `try_lift` can return
+an internal error before the body runs. Read [references/ffi-boundary.md](references/ffi-boundary.md)
+to separate that case from an unwind. Return `Result<T, E>` for expected failures.
+See `uniffi-boundary` and `ffi-error-progress-cancel` for `uniffi::Error` mapping.
 
 ### Panic reports on a device
 
 In a shipped build, report a panic only through the bootstrap's redacted hook (the
-`rust-panic-safety` skill; without it, print only `info.location()` from
-`std::panic::set_hook`). Never put the payload, a file path, or a backtrace into a shipped log,
+`rust-panic-safety` skill). In `std::panic::set_hook`, emit only a site code,
+`line()` and `column()`. Formatting `info.location()` includes a file name. Never put the payload, a file path, or a backtrace into a shipped log,
 because panic text can hold input data, paths, or secrets. On Android, `panic = "abort"` copies the panic message into the tombstone
 `Abort message` line, so treat every panic message as a log line.
 

@@ -80,7 +80,9 @@ Run it, and the outcome command below, from a clean checkout that has a plugin m
 root, never from your working checkout. Without the manifest the CLI loads no plugin and still
 reports a score. `evals/README.md` has the steps. The `Plugin eval` workflow
 (`.github/workflows/plugin-eval.yml`) writes the manifest and runs the same command on
-`workflow_dispatch` with pinned model IDs. Run `evals/routing/run.py` for each provider you can.
+`workflow_dispatch` with pinned model IDs. Check each plugin case for complete
+`skill-fired` results in the plugin arm. Require at least one expected call per
+case, even if the verifier score passes. Run `evals/routing/run.py` for each provider you can.
 
 Run the outcome evaluation before a tag that changes a skill with an outcome case, and after a
 change to a case. It measures the delta between the plugin arm and the no-plugin arm; it has no

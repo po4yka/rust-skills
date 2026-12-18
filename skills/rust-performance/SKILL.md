@@ -102,7 +102,7 @@ Compare with `cargo bench --locked -p my-crate --bench decode -- --save-baseline
 
 Read the `change` interval in Criterion's output, not the midpoint. If the interval crosses zero, or `p > 0.05`, there is no measured change: increase `sample_size` or `measurement_time`, and do not lower the significance level. A low p-value is not proof either (memory-layout variance repeats within one build): confirm a small win with Gungraun.
 
-Prove that the benchmark measured work: run the routine at two input sizes 10x apart. A ratio near 1.0 means LLVM folded the work away, even behind `black_box` (benchmarking.md section 6).
+Predict the work at two sizes 10x apart. A ratio near one fits constant work or high fixed costs. For a scan, check the result and inspect optimized code for a folded loop.
 
 In CI, run `cargo bench --locked --workspace --no-run` or `cargo test --locked --workspace --benches` on every change. Do not gate on Criterion or on wall clock on a shared runner; gate on Gungraun instruction counts against a main-branch baseline with `--callgrind-limits` (benchmarking.md section 7).
 

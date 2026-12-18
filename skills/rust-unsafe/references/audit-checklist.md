@@ -41,8 +41,8 @@ acceptable.
       `map_addr`, or document why exposed provenance is required?
 - [ ] For a union read: does the storage meet the read type's initialization, validity,
       pointer provenance, lifetime, and aliasing requirements?
-- [ ] Does any reference point into a `#[repr(packed)]` struct, or into unaligned bytes?
-- [ ] Does a read from a byte buffer use `read_unaligned`, `zerocopy`, or `from_le_bytes`?
+- [ ] Can any reference point to a misaligned packed field or byte range?
+- [ ] Does each byte read check length and valid bit patterns? Does `read_unaligned` preserve single ownership?
 
 ## FFI boundary
 

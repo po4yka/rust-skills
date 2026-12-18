@@ -59,10 +59,12 @@ task `workingDir` to the workspace root.
 ### Host library for the generator
 
 The generator step needs a host `cdylib`, not an Android slice. Build it with
-the same `cargo rustc --crate-type cdylib` form and no `--target`. The output is
-`lib<crate_name>.dylib` on macOS, `lib<crate_name>.so` on Linux, and
-`<crate_name>.dll` on Windows. Try all three names and require exactly one
-match instead of branching on the operating system.
+`cargo rustc --target host-tuple --crate-type cdylib` on Cargo 1.100.1.
+Also pass `--target host-tuple` to `cargo run` for the generator.
+Otherwise `build.target` or `CARGO_BUILD_TARGET` can select Android for both.
+Use the JSON artifact check in [binding-compat.md](binding-compat.md#generator-command-and-script-inputs).
+Test with an Android default target and a stale output in the target directory.
+Require the native library and a successful host generator run.
 
 ---
 

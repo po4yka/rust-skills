@@ -6,15 +6,14 @@ license: BSD-3-Clause
 
 # FFI error, progress, and cancellation
 
-The error taxonomy, the progress stream, and cooperative cancellation of a
-long-running operation are one contract. Design them together.
+Design typed errors, progress and cooperative cancellation as one contract.
 
 ## Pipeline
 
 The core crate defines the error kinds. The FFI crate maps them to the flat
 boundary enum, exposes the progress listener as a foreign trait, and hosts
-`reserve_job(job_id)` on the engine. It returns a job handle with `cancel_job()`. The worker
-guard releases a reservation on every exit path; the host never does.
+`reserve_job(job_id)` on the engine. Pass its handle to the worker. Match the handle and id
+under the lock at start and release. Only the worker guard releases a started job.
 [`references/platform-bridges.md`](references/platform-bridges.md) has the diagram.
 
 **Exactly one layer touches generated types:** the platform engine wrapper (one
@@ -210,8 +209,8 @@ Cancellation is **cooperative**.
   not start within a short TTL; never expire a running job.
 - **Latency budget.** Observe a cancel within one stage or a bounded number of
   iterations; write the budget down.
-- **Clean up partial output on the `Cancelled` path:** write to a temporary path
-  and rename on success, so the cancel path only deletes the temporary.
+- **Clean up partial output on the `Cancelled` path:** write in a private staging
+  directory outside all output paths on the same volume. Rename on success.
 - Keep `cancel_job` for a UniFFI `async fn` export too: platform cancellation
   never reaches Rust as a cooperative cancel.
 

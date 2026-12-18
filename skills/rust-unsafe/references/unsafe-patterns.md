@@ -483,8 +483,8 @@ unsafe { std::ptr::write(dst, new_val) };
 unsafe { std::ptr::copy_nonoverlapping(src, dst, count) };
 ```
 
-`ptr::read` on a byte slice from I/O needs `ptr::read_unaligned` instead, as the next section
-shows. The rules that govern it are in [SKILL.md](../SKILL.md).
+Prefer safe decoding of I/O bytes. `read_unaligned` removes only the alignment
+requirement. See [SKILL.md](../SKILL.md) for the other preconditions.
 
 ## Unaligned reads from untrusted bytes
 
@@ -521,8 +521,29 @@ fn parse(buf: &[u8]) -> Option<Header> {
     if buf.len() < std::mem::size_of::<Header>() {
         return None;
     }
-    // SAFETY: the length is checked, and `read_unaligned` needs no alignment.
+    // SAFETY: The slice covers the read. Header consists only of two Copy u32
+    // fields. All bit patterns are valid. This read needs no alignment.
     Some(unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const Header) })
+}
+```
+
+For `bool` even a full byte is insufficient evidence. Reject an invalid tag
+before constructing the value. The same rule applies to an enum discriminant.
+
+```rust,run
+fn flag(input: &[u8]) -> Option<bool> {
+    match input.first()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+fn main() {
+    assert_eq!(flag(&[]), None);
+    assert_eq!(flag(&[2]), None);
+    assert_eq!(flag(&[0]), Some(false));
+    assert_eq!(flag(&[1]), Some(true));
 }
 ```
 

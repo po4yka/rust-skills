@@ -4,7 +4,7 @@ Allocation patterns that [SKILL.md](../SKILL.md) names but does not develop. SKI
 rules for `reserve_exact`, `clone_from`, and the workhorse buffer; this file holds the evidence.
 
 Sections: symptom routing; per-collection allocators; the `Vec` growth ladder; `reserve` against `reserve_exact`;
-`clone_from` keeps the buffer; `reserve` on an empty `Vec`; `HashMap` capacity; `collect` exactness; zero-filled buffers;
+`clone_from` and buffer reuse; `reserve` on an empty `Vec`; `HashMap` capacity; `collect` exactness; zero-filled buffers;
 inline capacity (`SmallVec`, `ArrayVec`); inline strings; measuring the length distribution;
 `Rc` and `Arc`; `format!` and `format_into` in a loop; eager arguments; `shrink_to_fit`; pinning
 an allocation count with `dhat`; lints.
@@ -16,14 +16,14 @@ text names another version.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| A map reallocates several times under a known key count | `HashMap::new` plus inserts | [HashMap capacity](#hashmapwith_capacity-never-returns-the-number-you-ask-for) |
+| A map reallocates several times under a known key count | `HashMap::new` plus inserts | [HashMap capacity](#hashmapwith_capacity-can-round-up) |
 | `collect` lands on a power of two, not on the length | The chain lost its exact size | [collect exactness](#collect-allocates-once-only-when-the-length-is-exact) |
 | A zero-filled buffer pays a separate zeroing pass | `resize(n, 0)` instead of `vec![0; n]` | [Zero-filled buffers](#zero-filled-buffers-keep-the-calloc) |
 | One allocation per call for a collection that is almost always tiny | The field is `Vec` or `String` | [Inline capacity](#inline-capacity-smallvec-and-arrayvec) |
 | The allocation count rose after an `Rc` or `Arc` refactor | The wrapper heap-allocates a value that was inline | [Reference counting](#rc-and-arc-are-not-an-allocation-fix) |
 | One allocation per iteration of a formatting loop | `format!` returns an owned `String` | [format! in a loop](#format-in-a-loop-allocates-once-per-call) |
 | An allocation happens on the path that discards the value | `ok_or`, `unwrap_or`, `map_or` | [Eager arguments](#eager-arguments-allocate-on-the-path-that-discards-them) |
-| A raw pointer taken before a `Vec` call dangles after it | `shrink_to_fit` reallocated the buffer | [shrink_to_fit](#shrink_to_fit-reallocates) |
+| A raw pointer taken before a `Vec` call dangles after it | `shrink_to_fit` reallocated the buffer | [shrink_to_fit](#shrink_to_fit-can-reallocate) |
 
 ## Per-collection allocators on Rust 1.100+
 
@@ -35,61 +35,65 @@ The `rust-allocators` skill, when installed, owns allocator-aware raw-part round
 
 ## The `Vec` growth ladder
 
-**`Vec` does not double from 4.** The first non-zero capacity depends on the element size,
-and each growth then doubles. Measured on rustc 1.99.1, it is 8 for 1-byte elements (`Vec<u8>`,
+The growth factor is unspecified. For zero-sized elements, `Vec` needs no
+allocation and reports `usize::MAX` capacity. On rustc 1.99.1 the measured
+growth factor for these pushes was two. The first capacity was 8 for 1-byte elements (`Vec<u8>`,
 `String`), 4 for 2 to 1024 bytes (`Vec<u32>`, `Vec<u64>`), and 1 above 1024 bytes. Twenty
 `push` calls on a `Vec<u32>` therefore cost four allocations and end at capacity 32, with
 twelve slots of waste. One `Vec::with_capacity(20)` costs one allocation and no waste.
 
 ## `reserve` against `reserve_exact` on a non-empty `Vec`
 
-**`reserve` and `reserve_exact` differ mainly on a non-empty vector.** `reserve` applies the
-amortized policy on top of your request. `reserve_exact` does not.
+`reserve_exact` skips deliberate extra growth. Both operations promise at
+least `len() + additional` slots after success. The allocator can provide more.
 
-```rust
-let mut a: Vec<u32> = vec![1, 2, 3];
-a.reserve(1);
-assert_eq!(a.capacity(), 6);        // max(requested, 2 * capacity)
-
-let mut b: Vec<u32> = vec![1, 2, 3];
-b.reserve_exact(1);
-assert_eq!(b.capacity(), 4);        // exactly len + additional
+```rust,run
+fn main() {
+    let mut a = vec![1_u32, 2, 3];
+    let mut b = a.clone();
+    a.reserve(1);
+    b.reserve_exact(1);
+    for v in [&mut a, &mut b] {
+        assert!(v.capacity() >= v.len() + 1);
+        let capacity = v.capacity();
+        v.push(4);
+        assert_eq!(v.capacity(), capacity);
+        assert_eq!(*v, [1, 2, 3, 4]);
+    }
+    println!("reserve={} exact={}", a.capacity(), b.capacity());
+}
 ```
 
-A test that compares the two from `Vec::new()` shows them identical and hides the overshoot; the
-next section says why.
+## `clone_from` can reuse the buffer
 
-## `clone_from` keeps the buffer
-
-**`clone_from` reuses the destination buffer.** `a = b.clone()` allocates every time.
-`a.clone_from(&b)` writes into the buffer `a` already holds.
-
-```rust
-let mut dst: Vec<u32> = Vec::with_capacity(99);
-let src: Vec<u32> = vec![1, 2, 3];
-dst.clone_from(&src);
-assert_eq!(dst.capacity(), 99);     // the 99-element buffer survives
+```rust,run
+fn main() {
+    let mut dst: Vec<u32> = Vec::with_capacity(99);
+    for len in [3, 150, 0] {
+        let src: Vec<_> = (0..len).collect();
+        dst.clone_from(&src);
+        assert_eq!(dst, src);
+        println!("len={len} capacity={}", dst.capacity());
+    }
+}
 ```
 
-Copying a three-element `Vec<u32>` onto a reused destination 1000 times cost 1001
-allocations through `clone()` and 2 through `clone_from`. The two forms look identical in
-review, so the lint is the practical defence: `assigning_clones` is in clippy's `pedantic`
-group and is off under a plain `cargo clippy`. `Vec::clone()` also drops the reserve: a
-vector of capacity 100 and length 3 clones to capacity 3, so a clone never hands a pre-warmed
-buffer to another owner.
+Copying three `u32` values to a reused destination 1000 times cost 1001
+allocations with `clone` and 2 with `clone_from` in the measured build.
+A vector of capacity 100 and length 3 cloned to capacity 3 in that build.
+Do not rely on the clone to preserve or discard the reserve.
 
 ## `reserve` and `reserve_exact` on an empty `Vec`
 
-On an empty vector both give the exact request when it is at least the minimum non-zero capacity
-of the growth ladder above. Below that minimum, `reserve` rounds up and `reserve_exact` does not: on rustc
+The result depends on the current capacity and element size. On rustc
 1.99.1, `reserve(1)` gives 4 on a `Vec<u32>`, `reserve_exact(1)` gives 1, and `reserve(5)` gives 8
 on a `Vec<u8>`. A test that starts from `Vec::new()` with a large request shows them as identical
 and hides a 50% overshoot in the real path, where the vector is already non-empty.
 
-## `HashMap::with_capacity` never returns the number you ask for
+## `HashMap::with_capacity` can round up
 
 hashbrown rounds the bucket count up to a power of two and keeps a 7/8 load factor. The
-returned capacity is therefore a different number from the request.
+capacity can exceed the request. The table shows the measured policy.
 
 | Requested | `capacity()` | Buckets |
 | --- | --- | --- |
@@ -115,7 +119,7 @@ let mut index: HashMap<u32, u32> = HashMap::with_capacity(20);
 for key in 0..20u32 {
     index.insert(key, key * 2);
 }
-assert_eq!(index.capacity(), 28);   // 32 buckets at a 7/8 load factor
+assert!(index.capacity() >= 20);    // Measured capacity was 28.
 ```
 
 `HashSet` uses the same table and behaves the same way. A non-default hasher does not change
@@ -451,29 +455,27 @@ fn lazy(value: Option<u32>) -> Result<u32, String> {
 Convert only the calls whose argument does work. Wrapping a plain literal in a closure is the
 over-correction, and clippy's `unnecessary_lazy_evaluations` reports it by default.
 
-## `shrink_to_fit` reallocates
+## `shrink_to_fit` can reallocate
 
-`shrink_to_fit` always reallocates when the capacity is above the length. Whether the buffer moves
-is the allocator's choice: on aarch64-apple-darwin a `Vec<u32>` at length 3 keeps its pointer when
-it shrinks from capacity 4, and moves when it shrinks from 8, 100, or 1000. Assume it moved.
-`type-size-reduction.md` holds the same table for `into_boxed_slice`, which calls this method.
+The allocator can keep spare capacity. On aarch64-apple-darwin a `Vec<u32>`
+at length 3 retained the same address when shrinking from capacity 4. It moved
+when shrinking from 8, 100 or 1000. Reacquire pointers after any possible
+reallocation. An unchanged address cannot prove that the original pointer
+is still valid. At an FFI boundary, wait for foreign users to release their
+pointers before the call.
 
-```rust
-let mut values: Vec<u32> = Vec::with_capacity(100);
-values.extend([1, 2, 3]);
-let before = values.as_ptr();
-values.shrink_to_fit();
-assert_eq!(values.capacity(), 3);
-// `before` is dead now: the realloc is free to move the data, and at this size it does.
-let _ = before;
+```rust,run
+fn main() {
+    let mut values = Vec::with_capacity(100);
+    values.extend([1_u32, 2, 3]);
+    let before = values.capacity();
+    values.shrink_to_fit();
+    assert_eq!(values, [1, 2, 3]);
+    assert!((values.len()..=before).contains(&values.capacity()));
+}
 ```
 
-Two consequences. It makes any raw pointer held across the call unusable, which matters at an FFI
-boundary. Take `as_ptr()` again after any call that can reallocate (`push`, `reserve`,
-`shrink_to_fit`, `into_boxed_slice`). A pointer taken before that call dangles, even when the
-address comes back unchanged. It also turns a zero-allocation reuse loop
-into one allocation per iteration, which SKILL.md states under the workhorse buffer. Call it
-once, when a long-lived structure reaches its final size, and never inside a loop.
+Measure the cost of growing the buffer again before shrinking in a loop.
 
 ## Pin an allocation count with `dhat`
 

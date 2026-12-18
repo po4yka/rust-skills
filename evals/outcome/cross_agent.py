@@ -409,7 +409,7 @@ def normalize_claude(events: list[dict]) -> dict:
                     action = pending.get(item.get("tool_use_id", ""))
                     if action is not None:
                         action["completed_ok"] = not bool(item.get("is_error"))
-                        if action["kind"] == "command":
+                        if action["kind"] in ("command", "read"):
                             action["output"] = tool_result_text(item.get("content"))
                             action["error"] = bool(item.get("is_error"))
         elif kind == "result":
@@ -488,43 +488,87 @@ def normalize_codex(events: list[dict], final_text: str) -> dict:
 SKILL_PATH = re.compile(r"(?:^|/)skills/([a-z0-9-]+)/(?:SKILL\.md|references/[^/]+\.md)$")
 
 
-def shell_read_path(action: dict) -> str:
-    """Return the file from a successful, single-file display command with visible output."""
-    if not action["output"].strip():
-        return ""
+def display_paths(command: str) -> list[str]:
+    """Recognize display commands and simple output filters without running the shell."""
     try:
-        lexer = shlex.shlex(action["command"], posix=True, punctuation_chars=True)
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         words = list(lexer)
     except ValueError:
-        return ""
-    if len(words) < 2 or any(word in {";", "&&", "||", "|", "&", ">", ">>", "<"} for word in words):
-        return ""
-    command = Path(words[0]).name
-    options = words[1:-1]
-    if command == "cat" and options in ([], ["--"], ["-n"]):
-        return words[-1]
-    if command in ("head", "tail") and (not options or re.fullmatch(r"(?:-n ?|-)[0-9]+", " ".join(options))):
-        return words[-1]
-    if command == "sed" and len(options) == 2 and options[0] == "-n":
-        if re.fullmatch(r"\d+(?:,(?:\d+|\$))?p", options[1]):
-            return words[-1]
-    return ""
+        return []
+    if not words or any(re.fullmatch(r"[();&|<>]+", w) and w != "|" for w in words):
+        return []
+    stages = [[]]
+    for word in words:
+        if word == "|":
+            stages.append([])
+        else:
+            stages[-1].append(word)
+    if any(not stage for stage in stages):
+        return []
+    for index, (program, *args) in enumerate(stages):
+        name = Path(program).name
+        if name == "cat":
+            if args and args[0] in ("-n", "--"):
+                args.pop(0)
+        elif name == "nl":
+            if args[:1] == ["-ba"]:
+                args.pop(0)
+        elif name in ("head", "tail"):
+            if args and re.fullmatch(r"-n?\d+", args[0]):
+                args.pop(0)
+            elif len(args) >= 2 and args[0] == "-n" and args[1].isdigit():
+                args = args[2:]
+        elif name == "sed" and len(args) >= 2 and args[0] == "-n" and re.fullmatch(r"\d+(?:,(?:\d+|\$))?p", args[1]):
+            args = args[2:]
+        else:
+            return []
+        if index == 0:
+            paths = args
+        elif args:
+            return []  # A later stage can replace its input.
+    return paths
 
 
-def skills_loaded(actions: list[dict], names: set[str]) -> list[str]:
-    """Count successful Skill or Read results and confirmed shell reads of a catalog file."""
-    found = set()
+def skill_access(actions: list[dict], catalog: Path) -> dict[str, list[str]]:
+    """Keep successful tool calls separate from visible text in the frozen catalog."""
+    names = set(catalog_names(catalog))
+    evidence = {kind: set() for kind in ("invoked", "read", "partial", "unknown")}
     for action in actions:
-        if not action.get("completed_ok"):
+        kind = action["kind"]
+        ok = action.get("completed_ok")
+        if kind == "skill" and action["name"] in names:
+            evidence["invoked" if ok else "unknown"].add(action["name"])
             continue
-        if action["kind"] == "skill":
-            found.add(action["name"])
-        elif action["kind"] in ("read", "command"):
-            path = action["path"] if action["kind"] == "read" else shell_read_path(action)
-            if match := SKILL_PATH.search(path):
-                found.add(match.group(1))
-    return sorted(found & names)
+        if kind not in ("read", "command"):
+            continue
+        paths = [action["path"]] if kind == "read" else display_paths(action["command"])
+        visible = {re.sub(r"^\s*\d+(?:\t|→)", "", line).strip()
+                   for line in (action.get("output") or "").splitlines()}
+        matches = {}
+        for path in paths:
+            match = SKILL_PATH.search(path)
+            if not match or match[1] not in names:
+                continue
+            name = match[1]
+            source = catalog / match[0].lstrip("/").removeprefix("skills/")
+            if not ok or not source.is_file() or not any(visible):
+                evidence["unknown"].add(name)
+                continue
+            body = source.read_text(encoding="utf-8")
+            if body.startswith("---\n"):
+                body = body.partition("\n---\n")[2]
+            # Ignore headings, fences and punctuation-only lines. Require an actual body line.
+            matches[source] = (name, {line.strip() for line in body.splitlines()
+                                      if not line.strip().startswith(("#", "```"))
+                                      and re.search(r"\w+\s+\w+", line)})
+        for source, (name, lines) in matches.items():
+            shown = lines & visible
+            for other, (owner, shared) in matches.items():
+                if other != source and owner != name:
+                    shown -= shared
+            evidence["read" if shown else "partial"].add(name)
+    return {kind: sorted(values) for kind, values in evidence.items()}
 
 
 AGENT_WORDS = re.compile(
@@ -925,7 +969,7 @@ def run_one(case_name: str, config: str, k: int, args: argparse.Namespace,
     meta = {
         "case": case_name, "config": config, "run": k, "status": status, "exit_code": code,
         "seconds": round(seconds, 1), "usage": norm["usage"],
-        "confirmed_skill_loads": skills_loaded(norm["actions"], set(catalog_names(args.out / "catalog/skills"))),
+        "skill_access": skill_access(norm["actions"], args.out / "catalog/skills"),
         "claude_model": args.claude_model, "codex_model": args.codex_model or "default",
     }
     meta_path.write_text(json.dumps(meta, indent=1))
@@ -1327,32 +1371,34 @@ def report(args: argparse.Namespace) -> int:
         meta = json.loads(path.read_text())
         if meta["case"] not in selected:
             continue
-        if "confirmed_skill_loads" not in meta:
+        if "skill_access" not in meta:
             events = read_jsonl(path.parent / "events.jsonl")
             if names and events:
                 norm = (normalize_claude(events) if CONFIGS[meta["config"]][0] == "claude"
                         else normalize_codex(events, ""))
-                meta["confirmed_skill_loads"] = skills_loaded(norm["actions"], names)
+                meta["skill_access"] = skill_access(norm["actions"], args.out / "catalog/skills")
         runs.append(meta)
     catalog_cases = load_toml(frozen / "cases.toml" if frozen else CASES)["cases"]
     owner = {n: catalog_cases[n]["skill"] for n in selected}
     expected = len(selected) * args.runs
-    ops = ["| Configuration | Graded / expected | Timeouts | Errors | Owning skill loaded | Median seconds |",
-           "| --- | ---: | ---: | ---: | ---: | ---: |"]
+    ops = ["| Configuration | Graded / expected | Timeouts | Errors | Skill calls | Body reads | Partial | Unknown | Median seconds |",
+           "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for c in configs:
         mine = [m for m in runs if m["config"] == c]
         if not mine:
             continue
         graded = sum(1 for g in grades if g["config"] == c)
-        observed = [m for m in mine if "confirmed_skill_loads" in m]
-        loaded = sum(owner[m["case"]] in m["confirmed_skill_loads"] for m in observed)
-        load_rate = f"{loaded}/{len(observed)}" if observed else "unavailable"
+        observed = [m for m in mine if "skill_access" in m]
+        rates = []
+        for kind in ("invoked", "read", "partial", "unknown"):
+            count = sum(owner[m["case"]] in m["skill_access"][kind] for m in observed)
+            rates.append(f"{count}/{len(observed)}" if observed else "unavailable")
         median = statistics.median(m["seconds"] for m in mine)
         ops.append(f"| {c} | {graded}/{expected} | {sum(m['status'] == 'timeout' for m in mine)} | "
-                   f"{sum(m['status'] == 'error' for m in mine)} | {load_rate} | {median:.0f} |")
+                   f"{sum(m['status'] == 'error' for m in mine)} | " + " | ".join(rates) + f" | {median:.0f} |")
 
     text = "\n".join(["## Scored graders passed", "", *lines, "", "## Per grader", "", *detail,
-                      "", "## Runs", "", *ops, ""])
+                      "", "## Runs", "", "Access columns count runs for the expected skill. A run can have multiple access types.", "", *ops, ""])
     (args.out / "report.md").write_text(text)
     say(text)
     return 0

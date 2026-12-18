@@ -12,7 +12,7 @@ Contents:
 
 ## Test supported feature products
 
-Features are additive and unify for each package in the resolved graph. They are not exclusive
+Keep features additive. They unify within each resolution context of a package. They are not exclusive
 runtime switches. Define the combinations the project supports, then test those combinations
 directly:
 
@@ -40,10 +40,10 @@ Reference: [Cargo features](https://doc.rust-lang.org/cargo/reference/features.h
 
 ## Pitfall: feature unification enables features in `no_std` crates
 
-When several packages use one dependency, Cargo builds it once with the union of their features.
+Each build of a dependency uses the union of the features selected for that context.
 Resolver 2 and later keep three edges apart: dev-dependencies (unless the command builds tests or
-examples), build-dependencies and proc-macros, and target tables for targets not being built.
-Normal-dependency features still unify across every package that one command builds.
+examples or benches), build-dependencies and proc-macros, and inactive target tables.
+Normal dependencies on the same package version and source still share features for one target.
 
 The package selection therefore changes the build. Measured on Rust 1.98.1: member `b` enabled
 feature `extra` on a shared dependency. `cargo check -p app` passed, and

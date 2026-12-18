@@ -59,8 +59,8 @@ holds 0.21 or you port code between 0.21 and 0.22.
   between calls. Keep a `JavaVM` clone and a global reference instead.
 - Never expose a `Box::into_raw` pointer as a `jlong` handle: Java can pass any
   integer. Use a generational registry key.
-- Serialize the calls on one session handle unless Rust documents it as
-  thread-safe. A call that races destroy is a use-after-free.
+- Give a handle one owner. Reject reentry and defer destroy during a call.
+  Under the registry lock, clone an `Arc` for the entire call.
 - Wrap every loop that creates Java objects in `env.with_local_frame(n, ..)`.
   JNI guarantees 16 local references per frame; Android before 8.0 aborts on
   overflow.
@@ -99,7 +99,7 @@ Read [references/register-natives.md](references/register-natives.md) before you
   0.22, `JavaVM` by value has no stable C layout; never allow
   `improper_ctypes_definitions` crate-wide, because it finds this defect.
 - Keep a raw `catch_unwind`: `with_env` is not available in `JNI_OnLoad` or
-  `JNI_OnUnload`.
+  `JNI_OnUnload`. Keep failure logging inside the guard.
 - Return `JNI_ERR` when any lookup or registration fails, so the load fails
   before any worker starts.
 

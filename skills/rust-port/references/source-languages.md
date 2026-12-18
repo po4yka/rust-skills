@@ -131,6 +131,16 @@ fn main() {
     assert_eq!("+5".parse::<i32>(), Ok(5));
 
     assert_eq!("a\u{2028}b\x0cc".lines().count(), 1);
+    // Compare with ("a" + chr(code) + "b").split() in the source Python.
+    for code in 0x1c_u8..=0x1f {
+        let text = format!("a{}b", char::from(code));
+        assert_eq!(text.split_whitespace().count(), 1);
+        let fields: Vec<_> = text
+            .split(|c: char| c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}'))
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(fields, ["a", "b"]);
+    }
     assert_eq!(" a  b ".split_whitespace().collect::<Vec<_>>(), ["a", "b"]);
     assert_eq!(" a  b ".split(' ').collect::<Vec<_>>(), ["", "a", "", "b", ""]);
 

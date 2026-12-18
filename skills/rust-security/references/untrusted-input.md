@@ -164,7 +164,11 @@ Apply all of these before you expose an extracted path to any consumer:
   whole archive. This is the decompression-bomb defense. A declared
   uncompressed size is attacker-controlled. Enforce the cap while you stream,
   not only against the declared value.
-- Verify CRC32 and any stronger digest the format carries.
+- Check CRC32 and format hashes for corruption. They do not authenticate
+  an archive when the sender controls both the data and the expected hash.
+  For authenticity, verify a signature with a trusted public key, a MAC with a
+  protected key, or a digest from an independent authenticated source.
+  Bind the expected identity and version to the verified content.
 - Validate the declared kind or type of every entry against what the consumer
   expects. Do not let one asset kind stand in for another.
 - Validate the complete reference graph before you hand anything to a consumer.
@@ -186,7 +190,8 @@ For formats that stream frames or chunks and end with a summary record:
 - Enforce a hard cap on the total envelope size.
 - Enforce a fixed, ordered chunk size for payload data. Reject out-of-order or
   duplicate chunks.
-- Authenticate every frame, and authenticate the terminal summary record.
+- Authenticate each frame and the terminal summary with a trusted key.
+  Bind the stream identity, position and record type to prevent substitution.
 - Verify the record counts, the byte counts, the content hashes, and the
   end-of-file marker against the summary.
 - **Authenticate before you mutate.** Complete verification first. Build a
@@ -260,6 +265,8 @@ Cover at minimum:
 - Path traversal sequences, absolute paths, and non-UTF-8 paths.
 - Non-finite and out-of-range numeric values.
 - A valid file with one flipped byte in the authenticated region.
+- A changed payload with a recomputed embedded checksum. Reject it before
+  live state changes. Also test the original authenticated input for success.
 - An oversized buffer at the FFI boundary.
 
 Add fuzz targets for every parser that reads a container format. Run each with

@@ -9,7 +9,7 @@ Contents:
 - Configuration: `.cargo/mutants.toml` and `#[mutants::skip]`
 - Interpreting results: `mutants.out` files and exit codes
 - Writing mutation-resistant tests
-- Common false positives
+- When to exclude a survivor
 - CI workflow
 
 ## Running locally
@@ -110,7 +110,6 @@ that file, so that a developer can run `cargo mutants` with no extra options.
 test_tool = "nextest"   # only when every developer and CI job has cargo-nextest
 timeout_multiplier = 5.0
 minimum_test_timeout = 30
-exclude_re = ["impl Debug", "impl Display", "::fmt"]
 ```
 
 - `timeout_multiplier` — the test timeout as a multiple of the baseline test duration.
@@ -227,12 +226,9 @@ threshold.
 1. For each missed mutant, read the function and the change. `target/mutants.out/diff/` holds each
    change as a diff.
 2. If a test must catch the change, write a test that asserts the exact value or side effect.
-3. If the code cannot be tested in a useful way (`Display` or `Debug` output, logging, FFI
-   glue), exclude it with `exclude_re` in `.cargo/mutants.toml` or with `#[mutants::skip]`.
-   Record the reason next to the exclusion. Do not write a meaningless test to raise the count.
-
-Record the reason for every exclude: an
-undocumented exclude hides that code from every later run.
+3. Exclude a survivor only after proving equivalence or locating an explicit
+   contract boundary. Use a narrow `exclude_re` or `#[mutants::skip]` and
+   record the reason next to it.
 
 ## Writing mutation-resistant tests
 
@@ -271,20 +267,16 @@ If a function has a side effect (it increments a counter, it emits a metric, it 
 record), assert that the effect happened. Otherwise the mutation that deletes the call
 survives.
 
-## Common false positives
+## When to exclude a survivor
 
-Suppress these with `exclude_re` in `.cargo/mutants.toml`, or with `#[mutants::skip]`. Do
-not write low-value tests for them.
-
-- **`Display` and `Debug` impls** — a mutated format string is not a real bug.
-- **Logging calls** — a changed argument to a `tracing::debug!` call does not affect
-  correctness.
-- **Unreachable branches** — `unreachable!()` in a match arm that the type system already
-  guards.
-- **Builder defaults** — the mutant survives only because every test overrides the field.
-- **Doctest-only behavior under nextest** — nextest does not run doctests, so under
-  `--test-tool nextest` a behavior that only a doctest checks shows as missed. Drop
-  `--test-tool nextest` for such a crate, or add a unit test.
+- Exercise the public constructor with no overrides. A changed default timeout
+  matters even if every existing test sets one. Check the actual default behavior.
+- Compare promised `Display` output and protocol text. Check required log fields
+  and redaction. Do not exclude all formatters, logs or FFI glue.
+- For an unreachable branch, identify the invariant that excludes the input.
+  Check that external input cannot bypass it.
+- Nextest does not run doctests. If only a doctest covers the behavior,
+  run cargo-mutants with `cargo test` or add a unit test before triage.
 
 ## CI workflow
 

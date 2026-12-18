@@ -1,22 +1,56 @@
 # The JVM half of the boundary
 
+Contents: [Owner](#owner), [Session lifetime](#session-handle-lifecycle),
+[Native method changes](#add-or-rename-a-native-method).
+
+## Owner
+
 The Kotlin class that declares the `external fun` is part of the same contract
 as the Rust side. This file holds the worked class and the session-handle
 contract behind the hard rules in [../SKILL.md](../SKILL.md).
 
 ```kotlin
-class NativeBindings : Bindings {
+private interface Bindings {
+    fun start(): Int
+    fun destroy()
+}
+
+private class NativeBindings(configJson: String) : Bindings {
     companion object {
         init {
             System.loadLibrary("example_native")
         }
     }
 
-    private val mutex = ReentrantLock()
+    private val handle = nativeCreate(configJson).also { check(it != 0L) }
+    private val lock = Any()
+    private var running = false
+    private var closed = false
 
-    override fun create(configJson: String): Long = mutex.withLock { nativeCreate(configJson) }
-    override fun start(handle: Long): Int = mutex.withLock { nativeStart(handle) }
-    override fun destroy(handle: Long) = mutex.withLock { nativeDestroy(handle) }
+    override fun start(): Int {
+        synchronized(lock) {
+            check(!closed && !running)
+            running = true
+        }
+        return try {
+            nativeStart(handle)
+        } finally {
+            val release = synchronized(lock) {
+                running = false
+                closed
+            }
+            if (release) nativeDestroy(handle)
+        }
+    }
+
+    override fun destroy() {
+        val release = synchronized(lock) {
+            if (closed) return
+            closed = true
+            !running
+        }
+        if (release) nativeDestroy(handle)
+    }
 
     private external fun nativeCreate(configJson: String): Long
     private external fun nativeStart(handle: Long): Int
@@ -33,9 +67,16 @@ the same patch as the Rust side.
 - Keep `external fun` declarations `private` behind a plain interface
   (`Bindings` above). Tests fake the interface; they cannot fake an
   `external fun`.
-- Serialize every call that touches a session handle (the `mutex` above),
-  unless the Rust side documents that handle as thread-safe. A call that races
-  `nativeDestroy` is a use-after-free and a native abort.
+- Give each session one owner. Keep the handle private. Reject a concurrent
+  or reentrant start. Mark the owner closed on the first destroy request.
+  If a call is active, defer release until it returns. Do not hold a JVM
+  monitor across a native call. For a blocking operation, use a separate
+  non-blocking cancellation signal before release.
+- Test two owners with different sessions. Hold the first call in a callback.
+  Request destruction twice from that callback. Check that the second owner
+  still works, the first rejects new calls and its release runs once after
+  the callback returns. Also submit one key concurrently to the Rust registry
+  through two callers. Require a safe rejection or a live lease.
 
 ## Session-handle lifecycle
 
@@ -50,7 +91,7 @@ both sides.
 | `nativeStart` | handle, optional `jint` fd | `jint` status or void | State whether it blocks. Blocking versus non-blocking is a compatibility contract. |
 | `nativeStop` | handle | void | Graceful shutdown. Safe to call twice. |
 | `nativePoll*` | handle | `String?` or array | Returns `null` when nothing is pending. Never blocks. |
-| `nativeDestroy` | handle | void | Frees native state. Every later call with that handle is a bug. |
+| `nativeDestroy` | handle | void | Retires the key. The last active reference releases the state. |
 
 Registry rules:
 
@@ -59,10 +100,14 @@ Registry rules:
 - Encode a non-zero slot index and a generation in the `jlong` key. On each
   call, check the slot bounds and the generation under the registry lock before
   you access the session. Return a Java exception or the documented
-  invalid-handle status when either check fails.
+  invalid-handle status when either check fails. Clone an `Arc<Session>`
+  under that lock and keep it for the entire operation. Release the registry
+  lock before any callback. Guard exclusive operations in the session itself.
+  An `Arc` controls lifetime only.
 - On `nativeDestroy`, remove the session and increment the slot generation
   before you reuse that slot. This rejects a stale handle even when a later
-  session occupies the same slot. Never issue `0`; keep it as the failure value.
+  session occupies the same slot. Drop the removed `Arc` outside the lock.
+  Retire the slot before the generation wraps. Reserve `0` for failure.
 - Surface setup failures as Java exceptions, not as magic return values, unless
   the return value is already documented as a status code.
 

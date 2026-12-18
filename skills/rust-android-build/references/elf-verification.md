@@ -59,16 +59,24 @@ of another ABI. Check the triple-to-ABI mapping in the Gradle task.
 
 ## 3. 16 KiB LOAD segment alignment
 
+Set `so` to one 64-bit shared library. Check every `LOAD` segment:
+
 ```bash
-"$NDK_BIN/llvm-readelf" -lW <lib-dir>/arm64-v8a/libnative.so \
-  | awk '/LOAD/ {print $NF}' \
-  | sort -u
-# Expected on arm64-v8a and x86_64: 0x4000, or a larger power of two such as 0x10000
+set -euo pipefail
+alignments=$("${NDK_BIN:?}/llvm-readelf" -lW "${so:?}" | awk '$1 == "LOAD" {print $NF}')
+test -n "$alignments"
+for align in $alignments; do
+    if ! [[ $align =~ ^0x[0-9a-fA-F]{1,16}$ ]] ||
+       (( align < 0x4000 || (align & (align - 1)) != 0 )); then
+        printf 'FAIL %s: LOAD alignment %s\n' "$so" "$align" >&2
+        exit 1
+    fi
+done
 ```
 
-The last column of a `readelf -lW` program-header line is the alignment. Run the command once per
-file. The final link gives every LOAD segment of one file the same alignment, so `sort -u` prints
-one value. Two values mean that the command read more than one file.
+A single ELF can contain different alignments. Test a file with both
+`0x4000` and `0x10000`. Reject an empty list, any segment below `0x4000`,
+and any value that is not a power of two.
 
 On `armeabi-v7a` and `x86`, the NDK default is `0x1000`. Require `0x4000` there only when the
 project policy applies the 16 KiB flag to 32-bit ABIs.
@@ -239,6 +247,6 @@ rule for `-Wl,--icf=all`.
 
 | Symptom | Cause | Action |
 |---------|-------|--------|
-| `sort -u` prints `0x1000` and `0x4000` | The command read several files | Run it per file; the `0x1000` file is a separately linked `.so` or a 32-bit build |
+| A 64-bit ELF has both `0x1000` and `0x4000` | At least one segment misses the minimum | Rebuild that library and check each `LOAD` again |
 | `Machine` is wrong for the directory | The copy step mapped a triple to the wrong ABI | Fix the triple-to-ABI mapping |
 | Size grew on one ABI only | A target-specific code path or an intrinsic fallback | `llvm-nm --size-sort` on that target's unstripped `.so`, or `cargo bloat` on a `cdylib` package |

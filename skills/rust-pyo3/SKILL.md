@@ -6,9 +6,8 @@ license: BSD-3-Clause
 
 # Rust PyO3
 
-A PyO3 crate compiles without any check of the Python side. The module name, the
-link mode, and the wheel tag fail only at `import` or `pip install`. Only an import
-from an installed wheel proves them ([Verify](#verify)). The facts below are for
+Test the module name, link mode and wheel tag with an import from an installed
+wheel ([Verify](#verify)). The facts below are for
 pyo3 0.30.1 and maturin 1.16.0, measured on 2026-11-12 with CPython 3.13 and 3.14t
 on x86_64 Linux.
 
@@ -129,9 +128,9 @@ Rules:
   `E: Into<PyErr>`. Map each Rust error variant to the Python exception class a
   caller catches. Use `create_exception!` for a domain error, and export it with
   `#[pymodule_export]`.
-- Implement `From<E> for PyErr` only for a local `E` (`E0117` otherwise). pyo3 0.29
-  removed the `From` impls for `str::Utf8Error`, `FromUtf16Error`, and
-  `DecodeUtf16Error`: call `PyUnicodeDecodeError::new_err_from_utf8(py, bytes, e)`.
+- Use `From<E> for PyErr` only for local `E`. Use `PyUnicodeDecodeError::new_err_from_utf8`
+  only for `str::Utf8Error`. For UTF-16 use `new_err`. Read
+  [the conversion tests](references/build-and-wheels.md#decode-errors) for both.
 - Take arguments as Rust types (`&str`, `Vec<u8>`, `u64`) when the function does
   not need the Python object. PyO3 then raises `TypeError` on a bad type.
 - Use `Bound<'py, T>` for a Python object during a call, and `Py<T>` to store one

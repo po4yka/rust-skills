@@ -93,4 +93,4 @@ one-byte change then produces an unreadable diff, and reviewers approve it witho
 | Passes, but a `--no-capture` run shows a panic message | A spawned task panicked and nobody awaited its `JoinHandle` | Await the handle and check the result |
 | Times out at once under paused time | A `timeout` around a wait on a real thread or real I/O; the paused clock jumps | Wait through `spawn_blocking`, or build the fake on tokio primitives |
 | Passes, but the injected fault never fired | A wrong target variant, or a consumed `OneShot` | Assert that the queue is empty at the end |
-| Hangs instead of failing | A missing wake, a fake that never releases, or a blocking call on the test runtime thread | Wrap the awaited task in `tokio::time::timeout`, and check the release channel |
+| Hangs instead of failing | A missing wake, a fake that never releases, or a blocking call on the test runtime thread | Check the release channel. Bound yielding tasks with `tokio::time::timeout`. A blocked runtime needs a test-process timeout in the runner or CI |

@@ -12,19 +12,19 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestEvalSummary(unittest.TestCase):
-    def run_summary(self, content, expected=None):
+    def run_summary(self, content, expected=None, suite="outcome"):
         workflow = (ROOT / ".github/workflows/plugin-eval.yml").read_text()
         start = workflow.index("          import json, math, os, re, subprocess\n")
         end = workflow.index("          PY\n", start)
         script = textwrap.dedent(workflow[start:end])
         with tempfile.TemporaryDirectory() as tmp:
             for name, runs in (expected or {"case": 1}).items():
-                case = Path(tmp) / "evals" / "outcome" / name
+                case = Path(tmp) / "evals" / suite / name
                 case.mkdir(parents=True)
                 (case / "case.yaml").write_text(f"runs: {runs}\n")
             if content is not None:
                 (Path(tmp) / "eval-results.json").write_text(content)
-            env = {**os.environ, "SUITE": "outcome", "MODEL": "test", "JUDGE_MODEL": "test"}
+            env = {**os.environ, "SUITE": suite, "MODEL": "test", "JUDGE_MODEL": "test"}
             return subprocess.run(["python3", "-c", script], cwd=tmp, env=env,
                                   capture_output=True, text=True, timeout=10)
 
@@ -99,6 +99,26 @@ class TestEvalSummary(unittest.TestCase):
             result = self.run_summary(json.dumps(result_file), required)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Incomplete evaluation", result.stdout)
+
+    def test_plugin_selection_is_independent_of_the_answer_score(self):
+        def run(passed):
+            return {"score": 1, "graders": [{"name": "skill-fired", "passed": passed, "scored": False}]}
+
+        for verdicts, valid in (([False, False], False), ([False, True], True),
+                                ([True, None], False), ([1, False], False)):
+            with self.subTest(verdicts=verdicts):
+                arms = {"with": [run(v) if v is not None else {"score": 1} for v in verdicts],
+                        "without": [{"score": 1}, {"score": 1}]}
+                data = {"suite": {"plugins": [{"name": "rust-skills"}]},
+                        "cases": [{"name": "case", "arms": arms}]}
+                result = self.run_summary(json.dumps(data), {"case": 2}, suite="plugin")
+                self.assertEqual(result.returncode == 0, valid, result.stdout)
+                self.assertIn("| case | 1.00 | 1.00 |", result.stdout)
+                if valid:
+                    self.assertIn("| case | 1/2 | unavailable |", result.stdout)
+                if verdicts == [False, False]:
+                    self.assertIn("| case | 0/2 | unavailable |", result.stdout)
+                    self.assertEqual(self.run_summary(json.dumps(data), {"case": 2}).returncode, 0)
 
     def test_valid_low_score_remains_a_measurement(self):
         result = self.run_summary(json.dumps({

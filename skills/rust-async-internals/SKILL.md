@@ -22,8 +22,8 @@ license: BSD-3-Clause
 | Race work against shutdown and keep the value | `token.run_until_cancelled(fut)` | a hand-written `select!` |
 | Do bounded blocking or CPU work | `spawn_blocking` | `block_in_place` |
 | Run an indefinite blocking loop | `std::thread::spawn` | `spawn_blocking` |
-| Deliver every message without loss | `mpsc` | `broadcast` |
-| Keep a critical `.await` sequence atomic | `tokio::spawn` + join the handle | `select!` around it |
+| Queue work for one receiver | `mpsc` | `broadcast` |
+| Retry a write after lost acknowledgement | transaction + idempotency key | `spawn` for atomicity |
 
 ## Stall and hang triage
 
@@ -47,16 +47,16 @@ license: BSD-3-Clause
 | Claim | Check | A green result does not prove |
 |---|---|---|
 | No lock guard or `RefCell` borrow crosses `.await` | `cargo clippy --locked --all-targets -- -D clippy::await_holding_lock -D clippy::await_holding_refcell_ref` | cancel safety, or lock order between tasks |
-| Shutdown is bounded | keep one task busy, cancel the token, assert `tokio::time::timeout(deadline, handle).await.is_ok()`; also under `flavor = "multi_thread"` | shutdown under production load |
+| Shutdown is bounded | cancel a busy task. Check `timeout`, join, application result and cleanup. Repeat with `multi_thread` | shutdown under production load |
 | Timeout and retry logic | `#[tokio::test(start_paused = true)]` (tokio `test-util` feature) with `tokio::time::advance` | a blocking poll; paused time does not bound CPU work |
 | Code that calls `block_in_place` works | `#[tokio::test(flavor = "multi_thread")]` | the default `#[tokio::test]` flavor, which panics |
 | No known tokio or tokio-util advisory | `cargo deny --config deny.toml --locked check advisories` with `unsound = "all"`, or `cargo audit --deny warnings` | regressions that have no advisory |
 
-No tool checks cancel safety. Review the `cancel-safe:` annotations, and test a cancel-sensitive
-future by dropping it at each `.await` (race it in `select!` against a `oneshot` that fires at a
-chosen step), then assert the state invariant.
+Review `cancel-safe:` annotations. Drop the future at each `.await` with `select!` and a
+`oneshot` signal. Assert the invariant after each drop.
 
-Plain `cargo audit` exits 0 on an `unsound` advisory. Read
+Check `cargo deny --version` first. Top-level `--config` needs 0.20.0 or later.
+A parse error is inconclusive. Plain `cargo audit` can miss `unsound`. Read
 `references/runtime-and-foreign-threads.md` (section "Tokio advisories") before you set a tokio
 version floor.
 

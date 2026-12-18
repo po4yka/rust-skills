@@ -6,12 +6,12 @@ license: BSD-3-Clause
 
 # Rust Crate Release
 
-A release has two independent modes: the registry mode publishes a source `.crate`, and the
-binary mode distributes built assets. An authorization for one mode does not authorize the other.
+Get separate authorization for registry publication of a source `.crate` and for
+distribution of binary assets.
 
 ## Safety rules
 
-Published versions and uploaded assets are permanent, so these rules have no exception:
+Treat published versions and assets as permanent.
 
 - Get explicit authorization before each external write. Name the exact package, version,
   registry, tag, asset, or account. External writes are: `cargo publish`, a commit or tag push,
@@ -152,8 +152,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked -p <package> --all-features --no-d
 
 Replace `--all-features` with the documented valid sets when features conflict. Keep the `--doc` line
 for a library target: `--all-targets` does not run doctests.
-Run the advisory gate (`cargo deny --config deny.toml --locked check advisories`, or else
-`cargo audit`), or report it as not run. A `.crate` carries `Cargo.lock`, and
+Check `cargo deny --version`. On 0.20+ run `cargo deny --config deny.toml --locked check advisories`.
+On 0.19 put `--config deny.toml` after `check`. Use `cargo audit` if applicable.
+A parse error means no check ran. A `.crate` carries `Cargo.lock`, and
 `cargo install --locked` builds with it, so a vulnerable locked dependency reaches binary users.
 Run the MSRV and target checks after the final version change. A green CI run for a different
 commit is not release evidence.

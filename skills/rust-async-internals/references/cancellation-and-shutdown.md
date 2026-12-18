@@ -6,7 +6,7 @@ Reference material for `SKILL.md`. Read the section that matches the code you wr
 
 - [Cancel safety is an untyped invariant](#cancel-safety-is-an-untyped-invariant)
 - [Library method cancel-safety table](#library-method-cancel-safety-table)
-- [Spawn-and-join firewall for critical sections](#spawn-and-join-firewall-for-critical-sections)
+- [Task ownership and durable effects](#task-ownership-and-durable-effects)
 - [Disabled select! branches](#disabled-select-branches)
 - [CancellationToken idioms](#cancellationtoken-idioms)
 - [Task sets and supervision](#task-sets-and-supervision)
@@ -80,32 +80,93 @@ and the [AsyncReadExt methods](https://docs.rs/tokio/1.54.1/tokio/io/trait.Async
 | `tokio::time::sleep` | Yes | Cancellation drops the timer. |
 | `Mutex::lock`, `RwLock::read`, `RwLock::write`, `Semaphore::acquire` | **No (queue position)** | They queue for fairness. Cancellation removes the waiter, so a retry loses its place. No lock or permit leaks. |
 | `Notify::notified` | **No (queue position)** | Same queue rule. To avoid a missed `notify_one`, create the future before you check the condition, pin it, call `Notified::enable()`, check, then await. |
-| `sqlx::Transaction::commit` | **No** | A drop before success queues a rollback; nothing reports the failure. |
+| `sqlx::Transaction::commit` | **No** | After sending COMMIT, a lost reply leaves the result unknown. Reconcile by request ID before retry. |
 | `sqlx` query futures (`fetch_one` and similar) | **No** for the server statement | Dropping the future does not cancel the statement on the server. In sqlx 0.9.0 the drop of a `PoolConnection` spawns a release task that pings the connection. On Postgres the ping waits until the abandoned statement finishes, and only then does the connection, with its pool slot, return to the pool. Abandoned long queries can exhaust the pool. On a connection you own, the next query waits instead. MySQL and SQLite were not checked. |
 | `reqwest::RequestBuilder::send` | **No** (outcome unknown) | After the request starts, the server may have acted. reqwest documents no cancel-safety guarantee. Retry it only with an idempotency key the server stores; the `rust-networking` skill, when it is installed, owns cancellation at the network boundary (`RequestBuilder::timeout` per attempt). |
 
-## Spawn-and-join firewall for critical sections
+## Task ownership and durable effects
 
-When a sequence of `.await`s must complete atomically with respect to cancellation, lift it
-into a spawned task and join the handle:
+Dropping a `JoinHandle` detaches the task. Runtime shutdown, task abort, an inner
+timeout or a failed acknowledgement can still interrupt it after a write.
+Give a supervisor outside the request a `JoinSet`. Stop intake and drain
+`join_next()` before runtime shutdown. Check every join and application result.
+After a shutdown deadline, reconcile unfinished requests from durable state.
 
-```rust
-async fn process(stream: TcpStream, db: Arc<Db>) -> Result<()> {
-    let data = read_message(&stream).await?;
-    // From here on, cancellation of `process()` must NOT abort the work.
-    let handle = tokio::spawn(async move {
-        db.insert(&data).await?;
-        send_ack(&stream).await?;
-        Ok::<_, Error>(())
-    });
-    handle.await?  // outer cancellation cancels the join, not the spawned work.
+Store a unique request ID, the request contents and the result in the same
+transaction as the effect. On retry return the recorded result for identical
+input. Reject reuse with different input. If delivery must survive a crash,
+commit an outbox record too. Retry delivery and deduplicate at the receiver.
+
+This in-memory ledger uses one row per credit. Drop the first future after the
+credit and before the acknowledgement. Check the total after retry. This
+exercises the retry rule only. Test the real transaction under concurrent
+duplicates and restart the process after commit to check durability.
+
+```rust,run
+use std::collections::HashMap;
+use std::future::{Future, pending, ready};
+use std::task::{Context, Poll, Waker};
+
+async fn credit(
+    ledger: &mut HashMap<u64, u32>, id: u64, amount: u32, ack: impl Future<Output = ()>,
+) -> Result<u32, &'static str> {
+    let recorded = *ledger.entry(id).or_insert(amount);
+    if recorded != amount {
+        return Err("conflicting request");
+    }
+    ack.await;
+    Ok(recorded)
+}
+
+fn main() {
+    let mut ledger = HashMap::new();
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut first = Box::pin(credit(&mut ledger, 7, 20, pending()));
+    assert!(first.as_mut().poll(&mut cx).is_pending());
+    drop(first);
+    assert_eq!(ledger.get(&7), Some(&20));
+    let retry = credit(&mut ledger, 7, 20, ready(()));
+    assert_eq!(Box::pin(retry).as_mut().poll(&mut cx), Poll::Ready(Ok(20)));
+    let conflict = credit(&mut ledger, 7, 30, ready(()));
+    assert_eq!(Box::pin(conflict).as_mut().poll(&mut cx), Poll::Ready(Err("conflicting request")));
+    assert_eq!(ledger.values().sum::<u32>(), 20);
 }
 ```
 
-This trades cooperative cancellation for atomicity. The spawned task runs to completion even if
-the caller is dropped. Use it only when the alternative (data loss or inconsistent state) is
-worse. Put a `tokio::time::timeout` inside the spawned task if unbounded run time is itself a
-hazard.
+Check all three results when a worker returns `Result`. A timely panic passes
+`timeout(...).await.is_ok()`. It fails the join and skips explicit cleanup.
+Run `cargo test --locked shutdown_result` with Tokio features `rt`, `macros`,
+`sync` and `time`. Keep the handle on timeout so the supervisor can stop and
+join the worker.
+
+```rust
+#[cfg(test)]
+mod tests {
+    use tokio::{sync::oneshot, time::{timeout, Duration}};
+
+    #[tokio::test]
+    async fn shutdown_result() {
+        for fail in [false, true] {
+            let (stop, wait) = oneshot::channel();
+            let (release, mut released) = oneshot::channel();
+            let mut task = tokio::spawn(async move {
+                wait.await.map_err(|_| "lost shutdown signal")?;
+                assert!(!fail, "panic before cleanup");
+                release.send(()).map_err(|_| "release failed")
+            });
+            stop.send(()).unwrap();
+            let joined = timeout(Duration::from_secs(1), &mut task).await.expect("deadline");
+            if fail {
+                assert!(joined.unwrap_err().is_panic());
+                assert_eq!(released.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+            } else {
+                joined.expect("join").expect("worker");
+                assert_eq!(released.try_recv(), Ok(()));
+            }
+        }
+    }
+}
+```
 
 ## Disabled select! branches
 

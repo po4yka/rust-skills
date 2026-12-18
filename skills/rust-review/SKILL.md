@@ -44,8 +44,13 @@ cargo test --locked --workspace
 ```
 
 - Do not run `cargo fmt` without `--check`: it rewrites the code under review.
-- When the repository commits no `Cargo.lock`, `--locked` fails before anything builds. Report
-  that, then run without `--locked` only if the code is trusted.
+- Check the workspace `Cargo.lock` on disk, including ignored files. Record its hash
+  or absence and `git status --short` before and after review. Classify a `--locked`
+  failure first. Leave a missing or stale lock unchanged in the source tree.
+  With approval, resolve only in an isolated copy. Inspect the new lock or its diff
+  before building with `--locked` there. Report that separate result.
+- Check `cargo deny --version`. Top-level `--config` needs cargo-deny 0.20.0
+  or later. Report CLI and configuration parse errors as inconclusive.
 - Report each command and its result. Group clippy output by lint, with the lines; do not paste
   it raw. A lint that the project allows on purpose, with a reason, is not a finding.
 - If a tool cannot run (no toolchain, no network for a dependency, no approval), say so in the
@@ -85,16 +90,16 @@ skill when it is installed; otherwise run `clippy::pedantic` once and use the AP
 | Should fix | Code that works but breaks a rule at a real cost: an error that loses its cause, an API that is hard to use correctly, a bug fix without a test |
 | Consider | Style, naming, and polish; a deliberate choice that has a cost worth naming |
 
-A Must fix needs evidence: a failing test, a tool line, or the input that triggers it. Without
-evidence, put it under Should fix and mark it "not verified".
+Support each finding with a failing test, diagnostic or concrete failure path.
+Keep open questions, unverified risks and missing checks separate from findings.
 
 ## The report
 
 ```text
 # Review: <what was reviewed>
 
-<One paragraph: what the code does, library or application, the verdict, and the one thing to
-fix first. List the commands that ran and their results, or say that none could run.>
+<Scope, crate type, verdict and first fix if needed. Give command results or
+state what could not run. Omit empty sections.>
 
 ## Must fix
 
@@ -110,17 +115,16 @@ Fix:
 ## Consider
 ### 3. ...
 
-## Already good
-- <two to four specific things the code does well>
+## Verification gaps
+- <untested condition and the check needed to resolve it>
 ```
 
 - Give every finding a location (`file:line`, or "whole crate" for a missing test suite) and a
   rule that a reader can look up.
 - Show the fix as code, kept to the lines that change. Do not rewrite whole functions.
 - Group repeats: one finding for "four `unwrap()` calls on parsed input", with all the lines.
-- Keep it in proportion: five to ten findings for one file. Do not bury a Must fix under style
-  notes, and do not pad the list.
+- Report only supported findings. If none exist, say so. If there is one, report one.
+  Lead with the highest impact.
 - When code looks deliberate (a comment explains it, or a test pins it), name the trade-off under
   Consider instead of calling it a defect.
-- "Already good" is required. It tells the author what to keep, and it shows that the reviewer
-  read the code.
+- Mention a strength only when it affects the proposed fix.

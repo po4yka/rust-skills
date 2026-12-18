@@ -96,13 +96,13 @@ A correct unsafe block cannot fix the wrong data shape.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `E0793: reference to field of packed struct is unaligned` | `&` or `&mut`, a `&self` or `&mut self` method (`clone()`), a `match` guard, or a `ref` binding on a `#[repr(packed)]` field | Copy the field out, or `(&raw const f).read_unaligned()` |
+| `E0793: reference to field of packed struct is unaligned` | Explicit or implicit borrow of a packed field | Copy a valid `Copy` field by value. For other fields consume the owner and move once |
 | Default Miri or a debug `*p` fails only on some buffer addresses | `bytes.as_ptr() as *const u32`, then a read | "Pointer reads from untrusted byte buffers" below |
 | `error: casting &T to &mut T is undefined behavior` | Mutation through a shared reference | `UnsafeCell`; there is no other sound way |
 | A `*const` silently became a `*mut` | `as` on a pointer changes mutability too | `ptr.cast::<T>()`, and `cast_mut` when you mean it |
 | `warning: uses type dyn Trait, which is not FFI-safe` | A fat pointer in a C signature | Pointer and length, or an opaque handle |
 | Two unrelated handles accepted at one call | Every handle is `*mut c_void` | One zero-sized `#[repr(C)]` opaque type per handle |
-| Memory grows per callback registration | The boxed closure context is never reclaimed | An unregister path that calls `Box::from_raw` |
+| Memory grows per callback registration | The boxed closure context is never reclaimed | Consume `Registration<F>` after callbacks stop, then `Box::from_raw` |
 | Double close, or a read from a reused descriptor | `RawFd` states no owner | `OwnedFd` to own, `BorrowedFd<'_>` to lend |
 | A field is corrupt on one target only | Hand-rolled bitfield masks | A bitfield crate and a round-trip test |
 | Sound in debug, unsound in release | `debug_assert!` guards an unsafe block | `assert!`, which survives the shipping profile |
@@ -129,9 +129,9 @@ first decode loop, and neither the compiler nor Miri reports the construction. W
 
 1. `rg 'from_utf8_unchecked|from_raw_parts' --type rust -n`. Every hit
    needs a SAFETY comment that traces back to where the invariant is established.
-2. Run `cargo deny --config deny.toml --locked check advisories` to find a dependency with a
-   known soundness advisory. The `rust-security` skill, when it is installed, owns the policy;
-   set `unsound = "all"` so that a transitive unsound crate also fails.
+2. Check `cargo deny --version`. Top-level `--config` needs 0.20.0 or later.
+   Run `cargo deny --config deny.toml --locked check advisories` with `unsound = "all"`
+   for transitive crates. A parse error is inconclusive. See `rust-security` for `deny.toml` policy when installed.
 3. When a dependency's unsafe transits through your API, restate its invariant in your
    `# Safety` section.
 
@@ -147,14 +147,13 @@ Bound its parameters (`unsafe impl<T: Sync> Sync`); audit each field and `&self`
 
 ## Pointer reads from untrusted byte buffers
 
-`std::ptr::read(buf.as_ptr() as *const T)` requires an aligned pointer. Bytes from I/O, a
-mapping, or an FFI caller carry arbitrary alignment, and a misaligned `ptr::read` is undefined
-behavior on every target, although native x86-64 and AArch64 tests pass.
+A byte slice promises only byte alignment. A misaligned `ptr::read` is undefined
+behavior even if a native test passes.
 
-1. Read a `&[u8]` from I/O, FFI, or a mapping with `ptr::read_unaligned`, even when the field is
-   aligned today.
-2. Prefer `zerocopy::FromBytes`, `u32::from_le_bytes`, or `bytes::Buf` over pointer arithmetic
-   on byte buffers. They remove the unsafe block and make endianness explicit.
+1. Check length. Decode with `u32::from_le_bytes` or `zerocopy::FromBytes`.
+   Validate restricted values such as `bool` and enum tags before construction.
+2. `read_unaligned` removes only the alignment requirement. Require a valid,
+   initialized `T` and prove that the read cannot duplicate ownership.
 3. Test every new unsafe byte parser under Miri with `-Zmiri-symbolic-alignment-check`; default
    Miri fails only on the seeds where the buffer lands misaligned.
 4. Run a parser that uses native endianness or pointer casts under the big-endian
@@ -163,7 +162,7 @@ behavior on every target, although native x86-64 and AArch64 tests pass.
 Grep audit:
 
 ```bash
-rg -n 'as_ptr\(\)\s*(as\s*\*const|\.cast::<)' --type rust | rg -v 'read_unaligned|::<u8>'
+rg -n 'as_ptr\(\)\s*(as\s*\*const|\.cast::<)' --type rust
 rg 'transmute::<\s*&\[u8\]' --type rust -n
 ```
 

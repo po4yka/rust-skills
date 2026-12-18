@@ -13,23 +13,6 @@ let cancel: tokio_util::sync::CancellationToken = todo!();
 let mut rx: tokio::sync::mpsc::Receiver<Msg> = todo!();
 '''
 
-# `Result<()>` and `Error` in the block are the anyhow names.
-[[block]]
-file = "rust-async-internals/references/cancellation-and-shutdown.md"
-section = "Spawn-and-join firewall for critical sections"
-block = 1
-items = '''
-use std::sync::Arc;
-use anyhow::{Error, Result};
-use tokio::net::TcpStream;
-pub struct Db;
-impl Db {
-    pub async fn insert(&self, _data: &[u8]) -> Result<()> { todo!() }
-}
-async fn read_message(_stream: &TcpStream) -> Result<Vec<u8>> { todo!() }
-async fn send_ack(_stream: &TcpStream) -> Result<()> { todo!() }
-'''
-
 [[block]]
 file = "rust-async-internals/references/cancellation-and-shutdown.md"
 section = "Disabled select! branches"

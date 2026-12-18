@@ -18,20 +18,6 @@ let height: u32 = todo!();
 '''
 
 [[block]]
-file = "rust-unsafe/references/ffi-layout-rules.md"
-section = "Pass a closure to C as data plus a function pointer"
-block = 1
-items = '''
-// The rust-panic-safety skill's helper, verbatim.
-fn discard_panic_payload(payload: Box<dyn std::any::Any + Send>) {
-    let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(payload)));
-    if let Err(payload) = second {
-        let _leaked = std::mem::ManuallyDrop::new(payload);
-    }
-}
-'''
-
-[[block]]
 file = "rust-unsafe/references/unsafe-patterns.md"
 section = 'A hand-rolled `extern "C"` entry point'
 block = 1

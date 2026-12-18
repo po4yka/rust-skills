@@ -202,6 +202,7 @@ tree it reports the `im` soundness advisory, but not the `sized-chunks` one that
 under `[advisories]` in `deny.toml`, or pass `--deny warnings`:
 
 ```bash
+cargo deny --version  # require 0.20.0+ for top-level --config
 cargo deny --config deny.toml --locked check advisories   # [advisories] unsound = "all"
 cargo audit --deny warnings        # the same gate without cargo-deny
 ```

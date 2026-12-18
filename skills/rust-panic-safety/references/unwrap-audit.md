@@ -98,9 +98,9 @@ Use the `map_err` form when the length comes from input.
 
 ### Arithmetic
 
-Integer overflow panics in debug builds and wraps in release builds unless the profile sets
-`overflow-checks = true`. A wrapped length is worse than a panic, because it becomes a bad
-slice bound.
+Addition can wrap when `overflow-checks` is off. Signed `MIN / -1` and
+`MIN % -1` panic even with checks off. Check length arithmetic explicitly
+before you use the result as a slice bound.
 
 ```rust
 let end = offset.checked_add(len).ok_or(Error::Overflow)?;

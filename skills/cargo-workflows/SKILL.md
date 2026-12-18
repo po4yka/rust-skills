@@ -120,8 +120,8 @@ Resolver rules:
 
 ## Feature flags
 
-- Features are additive. Once any crate in a build enables a feature, it is on for every consumer
-  in that build. Never use a feature to remove behaviour.
+- Keep features additive. Resolver 2 and 3 separate build and normal uses.
+  Inactive targets add no features. Dev features can affect tests, examples and benches.
 - Use `dep:<name>` in a feature list. A bare optional dependency name creates an implicit public
   feature with the same name.
 - Add `required-features` to a `[[bin]]` that needs an optional dependency. Otherwise

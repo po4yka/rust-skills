@@ -10,12 +10,12 @@ The CI rules that protect secrets are in `SKILL.md`, section 5 ("Nightly and cac
   `-Zmiri-symbolic-alignment-check` to make the failure certain. It gives false
   positives when code aligns a pointer with manual integer arithmetic;
   `align_to` is fine in both modes.
-- `-Zmiri-strict-provenance` rejects every deliberate exposure, including
-  `with_exposed_provenance`. Run exposing code in a separate job without the
-  flag. No `cfg` reports the flag, so `cfg_attr(miri, ignore)` cannot select
-  these tests. Keep them out of the gate with `-- --skip <name>` or by crate
-  (`--exclude`). `-Zmiri-permissive-provenance` only silences the warning.
-  Miri can miss bugs on exposed pointers either way.
+- On nightly `5f4effd57`, `-Zmiri-strict-provenance` accepts `ptr as usize`
+  and `ptr.expose_provenance()`. Keep these in the strict job. It rejects an
+  integer cast back to a pointer and `with_exposed_provenance`. Run those
+  tests without the flag. No `cfg` reports the flag. Use `-- --skip <name>`
+  only for those tests in the strict job. Check again on a new nightly.
+  `-Zmiri-permissive-provenance` silences a warning. Miri can still miss bugs.
 - Miri reports 1 CPU by default, so `cargo miri test` runs one test at a
   time and does not detect a race between two tests on a shared resource
   (measured on nightly 2026-11-09). Add `-Zmiri-num-cpus=4` or
@@ -28,8 +28,8 @@ The CI rules that protect secrets are in `SKILL.md`, section 5 ("Nightly and cac
 | Flag | Effect | Use it for |
 |---|---|---|
 | `-Zmiri-disable-isolation` | Allow host environment variables, file systems, the real-time clock and randomness | Tests that read files, the environment, or `SystemTime::now` |
-| `-Zmiri-strict-provenance` | Stop on any integer-to-pointer cast or `ptr::with_exposed_provenance` | Code that never exposes provenance on purpose |
-| `-Zmiri-permissive-provenance` | Silence the integer-to-pointer warning | The separate job for code that exposes provenance on purpose |
+| `-Zmiri-strict-provenance` | Stop on any integer-to-pointer cast or `ptr::with_exposed_provenance` | Address extraction and strict-provenance pointer operations |
+| `-Zmiri-permissive-provenance` | Silence the integer-to-pointer warning | Only for a job that rebuilds pointers from exposed addresses |
 | `-Zmiri-symbolic-alignment-check` | Judge alignment from the allocation and the offset, not the concrete address | Byte parsers and unaligned-pointer code |
 | `-Zmiri-many-seeds[=A..B]` | Run once per seed, `0..64` by default; stop at the first failing seed | Concurrent code |
 | `-Zmiri-many-seeds-keep-going` | Try every seed after a failure | Counting the failing schedules |

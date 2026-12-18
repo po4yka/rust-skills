@@ -46,13 +46,31 @@ static A: Counting = Counting;
 
 fn main() {
     let (a0, b0) = (ALLOCS.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed));
-    let cap = std::hint::black_box(Vec::<u32>::with_capacity(1000)).capacity();
-    let allocs = ALLOCS.load(Ordering::Relaxed) - a0;
-    let bytes = BYTES.load(Ordering::Relaxed) - b0;
-    println!("allocs={allocs} bytes={bytes}");
-    assert_eq!((allocs, bytes, cap), (1, 4000, 1000));
+    let empty = std::borrow::Cow::Borrowed("").into_owned();
+    let zst = Vec::<()>::with_capacity(1000);
+    assert!(empty.is_empty());
+    assert_eq!(zst.capacity(), usize::MAX);
+    let a1 = ALLOCS.load(Ordering::Relaxed);
+    let mut values = std::hint::black_box(Vec::<u32>::with_capacity(1000));
+    let cap = values.capacity();
+    let a2 = ALLOCS.load(Ordering::Relaxed);
+    let b2 = BYTES.load(Ordering::Relaxed);
+    for i in 0..cap {
+        values.push(i as u32);
+    }
+    assert_eq!(values.len(), cap);
+    assert_eq!(ALLOCS.load(Ordering::Relaxed), a2);
+    values.push(7);
+    assert!(values.capacity() > cap);
+    assert_eq!(values.last(), Some(&7));
+    let a3 = ALLOCS.load(Ordering::Relaxed);
+    println!("empty and ZST={} reserve={} bytes={} grow={}", a1-a0, a2-a1, b2-b0, a3-a2);
 }
 ```
+
+Measure the empty string and zero-sized elements separately from the reserve
+and growth. Compare the counts for the same build and allocator. An optimizer
+can eliminate allocations. Do not infer a portable call count from the result.
 
 `realloc` counts as one allocation and adds the new size, so a growth step shows up in both
 counters. `dealloc` counts nothing.
