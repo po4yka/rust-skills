@@ -320,7 +320,9 @@ skills in `codex debug prompt-input`, the list a session puts in front of the mo
 `skills/` and `bundles.toml`. It does not prove a Git-hosted marketplace or a model's choice of
 skill.
 
-The same Codex run checks what each description still says after Codex shortens it. Codex
+Codex 0.179.0 omits descriptions by default. Check the default inventory first.
+When the list has only names and paths, repeat the inventory and phrase checks with
+`--disable omit_skill_descriptions`. With descriptions enabled, Codex
 shares one budget for the skill list among every listed skill and cuts each description to fit.
 In a fresh install, with only Codex's four own skills beside the plugin, every bundle must show
 every `tests/routing-cases.md` phrase of its skills; one cut-off phrase fails the gate. Fix a

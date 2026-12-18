@@ -63,7 +63,7 @@ python3 checks/test_plugin_install.py         # plugin inventory parser and expe
 python3 checks/plugin_install.py --claude "npx -y -p @anthropic-ai/claude-code@<version> claude"
 python3 checks/plugin_install.py --codex "npx -y @openai/codex@<version>"
                                               # every plugin loads exactly its bundle, and
-                                              # Codex shows every routing phrase of each bundle
+                                              # Codex lists each skill and shows each bundle phrase with descriptions enabled
 python3 checks/test_gen.py                     # executable-fence rules
 python3 checks/test_analyze.py                # the failure classifier itself
 python3 checks/test_eval_summary.py           # missing evaluation output fails the workflow

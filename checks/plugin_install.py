@@ -126,7 +126,7 @@ def codex_entries(prompt_input: str) -> list[tuple[str, str]] | None:
     for name, shown in re.findall(r"^- (\S+?):(?: (.*))?$", block, re.M):
         # Greedy, then strip only the last location, so a ` (file: ` inside the
         # text survives; rstrip covers CRLF output.
-        entries.append((name, re.sub(r" \(file: [^()\n]*\)$", "", shown.rstrip())))
+        entries.append((name, re.sub(r"(?:^| )\(file: [^()\n]*\)$", "", shown.rstrip())))
     return entries
 
 
@@ -354,20 +354,30 @@ def check_codex(command: list[str], manifest: dict, expected: dict[str, list[str
                 print(f"  {target}: install failed\n{output(result)}")
                 failed += 1
                 continue
-            prompt = run("debug", "prompt-input")
-            listing = parse_codex_listing(prompt.stdout, plugin) if prompt.returncode == 0 else None
-            loaded = None if listing is None else sorted(skill for skill, _ in listing)
-            if not compare(target, loaded, skills, "`codex debug prompt-input`"):
-                if loaded is None:
-                    print(output(prompt)[-2000:])
-                failed += 1
-                continue
-            foreign = foreign_skills(prompt.stdout, plugin)
-            if foreign:
-                # They share the budget, so every shortened description depends on this host.
-                print(f"  {target}: other skills share the Codex list: {', '.join(foreign)}")
-                failed += 1
-            else:
+            # The default inventory can omit every description. Measure the
+            # phrase budget separately with descriptions enabled.
+            for mode, flags in (("default", ()), ("descriptions", ("--disable", "omit_skill_descriptions"))):
+                prompt = run("debug", "prompt-input", *flags)
+                listing = parse_codex_listing(prompt.stdout, plugin) if prompt.returncode == 0 else None
+                loaded = None if listing is None else sorted(skill for skill, _ in listing)
+                label = f"{target} ({mode})"
+                if not compare(label, loaded, skills, "`codex debug prompt-input`"):
+                    if loaded is None:
+                        print(output(prompt)[-2000:])
+                    failed += 1
+                    break
+                foreign = foreign_skills(prompt.stdout, plugin)
+                if foreign:
+                    print(f"  {label}: other skills share the Codex list: {', '.join(foreign)}")
+                    failed += 1
+                    break
+                if mode == "default" and listing and all(not text for _, text in listing):
+                    print("    Default prompt omits descriptions. Check the description budget separately.")
+                    continue
+                if not listing or not any(text for _, text in listing):
+                    print(f"  {label}: no skill descriptions available")
+                    failed += 1
+                    break
                 lost = hidden_phrases(listing or [], cases)
                 total = len({(phrase, skill) for phrase, skill in cases if skill in skills})
                 print(f"    {total - len(lost)} of {total} routing phrases visible in Codex")
@@ -375,6 +385,7 @@ def check_codex(command: list[str], manifest: dict, expected: dict[str, list[str
                     for skill, phrase in lost:
                         print(f"    Codex cuts {phrase!r} off the description of {skill}; move it toward the start")
                     failed += bool(lost)
+                break
         return failed
 
 

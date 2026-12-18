@@ -36,7 +36,7 @@ CLAUDE_CODE_VERSION="2.1.322"
 # as a legacy-compatible marketplace, so a Codex release can change the result.
 # After a bump, check CODEX_BUILTIN_SKILLS in checks/plugin_install.py: a new
 # built-in skill shows up as a foreign skill in the gate.
-CODEX_VERSION="0.167.2"
+CODEX_VERSION="0.179.0"
 
 FAST=0
 CLIENTS=1
