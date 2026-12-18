@@ -446,8 +446,18 @@ the borrow. A helper that accepts `RawFd` and requires this caller guarantee is 
 with a `# Safety` contract; a safe signature cannot impose it. See
 [`BorrowedFd::borrow_raw`](https://doc.rust-lang.org/1.100.0/std/os/fd/struct.BorrowedFd.html#method.borrow_raw).
 
-`nix::unistd::dup` changed its signature in nix 0.30: it now takes `impl AsFd` and returns an
-`OwnedFd`, so code written for 0.29 does not compile against the current release.
+With nix, `unistd::dup` since 0.30 and `sys::socket::accept` and `accept4` since
+0.32 take `AsFd` and return `OwnedFd`. Pass a borrow to keep the listener open.
+Use the returned owner directly. A second owner from `from_raw_fd` can close
+the same descriptor twice.
+
+```rust
+use std::os::fd::{BorrowedFd, OwnedFd};
+
+fn accept_client(listener: BorrowedFd<'_>) -> nix::Result<OwnedFd> {
+    nix::sys::socket::accept(listener)
+}
+```
 
 ## Reads and writes that create no reference
 
