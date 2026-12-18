@@ -79,7 +79,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          title="${LABEL} ${LATEST:-latest} does not load every plugin with exactly its skills"
+          title="${LABEL} ${LATEST:-latest} failed the plugin compatibility check"
           gh label create client-compat --force --color D93F0B \
             --description "Claude Code and Codex compatibility" > /dev/null
           if gh issue list --label client-compat --state open --json title \
@@ -90,7 +90,7 @@ jobs:
           cat > /tmp/body.md <<EOF
           Pinned in \`checks/check.sh\` (\`${PIN}\`): **${PINNED:-unknown}**. Published: **${LATEST:-unknown}**.
 
-          The run log names each plugin that failed and its missing or extra skills: ${RUN_URL}
+          Check the run log for installation, inventory, or routing errors: ${RUN_URL}
 
           Reproduce with \`python3 checks/plugin_install.py --${CLIENT} "${COMMAND}"\`.
           Raise \`${PIN}\` in \`checks/check.sh\` once the catalog works with the new client, in

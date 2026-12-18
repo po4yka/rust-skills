@@ -137,6 +137,10 @@ class TestCodexVisibility(unittest.TestCase):
         listing = plugin_install.parse_codex_listing(CODEX_PROMPT, "rust-skills-testing")
         self.assertEqual(listing[0], ("rust-tdd", "Use when writing Rust code test-first."))
 
+    def test_location_only_has_no_description(self):
+        prompt = codex_prompt("- p:s: (file: r1/SKILL.md)")
+        self.assertEqual(plugin_install.parse_codex_listing(prompt, "p"), [("s", "")])
+
     def test_a_file_reference_inside_the_text_survives(self):
         prompt = codex_prompt("- p:s: Use when editing (file: Cargo.toml) or (file: x (file: r1/s/SKILL.md)")
         self.assertEqual(
@@ -214,6 +218,8 @@ elif args[:2] == ["plugin", "add"]:
     print("{}")
 elif args[:2] == ["debug", "prompt-input"]:
     lines = json.loads(pathlib.Path(os.environ["FAKE_LISTINGS"]).read_text())[(home / "target").read_text()]
+    if args[2:] == ["--disable", "omit_skill_descriptions"]:
+        lines = [line.replace("(file: r1/SKILL.md)", os.environ.get("EXPANDED", "")) for line in lines]
     print(json.dumps([{"text": "### Available skills\n" + "\n".join(lines) + "\n"}]))
 else:
     sys.exit(2)
@@ -223,7 +229,7 @@ else:
 class TestCheckCodexDecisions(unittest.TestCase):
     """What fails a plugin in the Codex gate, driven through a fake CLI."""
 
-    def run_gate(self, listings: dict[str, list[str]]) -> int | None:
+    def run_gate(self, listings: dict[str, list[str]], expanded: str = "") -> int | None:
         import contextlib
         import io
         import os
@@ -243,8 +249,14 @@ class TestCheckCodexDecisions(unittest.TestCase):
             data = pathlib.Path(tmp) / "listings.json"
             data.write_text(json.dumps(listings), encoding="utf-8")
             expected = {plugin: ["rust-tdd"] for plugin in listings}
-            with mock.patch.dict(os.environ, {"FAKE_LISTINGS": str(data)}), contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.dict(os.environ, {"FAKE_LISTINGS": str(data), "EXPANDED": expanded.replace("FULL", description)}), contextlib.redirect_stdout(io.StringIO()):
                 return plugin_install.check_codex([sys.executable, str(fake)], {"name": "rust-skills"}, expected)
+
+    def test_location_only_requires_visible_phrases_in_description_mode(self):
+        listing = {"rust-skills-testing": ["- rust-skills-testing:rust-tdd: (file: r1/SKILL.md)"]}
+        self.assertEqual(self.run_gate(listing, "FULL"), 0)
+        self.assertEqual(self.run_gate(listing, "Use when"), 1)
+        self.assertEqual(self.run_gate(listing), 1)
 
     def test_a_bundle_that_shows_every_phrase_passes(self):
         self.assertEqual(self.run_gate({"rust-skills-testing": ["- rust-skills-testing:rust-tdd: FULL"]}), 0)
