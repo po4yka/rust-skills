@@ -1,6 +1,6 @@
 # Development-only environment. Run from the repository root; see checks/README.md.
 FROM node:26-trixie-slim AS node
-FROM rust:1.100.0-slim-trixie
+FROM rust:1.100.1-slim-trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential ca-certificates git python3 python3-yaml \

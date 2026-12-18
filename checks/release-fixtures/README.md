@@ -8,7 +8,7 @@ packages fail the run. It does not install them or skip a suite.
 
 ## Compiler expectations
 
-| Input | Rust 1.99.1 | Rust 1.100.0 |
+| Input | Rust 1.99.1 | Rust 1.100.1 |
 | --- | --- | --- |
 | `if-let-field.rs` | E0382 | Runs; the untouched field remains available |
 | `if-let-send.rs` | E0277 | Compiles at the actual `Send` bound |

@@ -61,6 +61,9 @@ class DatedClaims(unittest.TestCase):
     def test_full_and_short_versions_count(self):
         self.assertEqual(self.claims("as of Rust 1.98.1, x. As well, as of Rust 1.98. y"), {"rust-a": 2})
 
+    def test_wrapped_claim_stays_in_one_paragraph(self):
+        self.assertEqual(self.claims("as of Rust\n  1.98.1. as of Rust\n\n1.98.1"), {"rust-a": 1})
+
     def test_a_longer_version_does_not_count(self):
         self.assertEqual(self.claims("as of Rust 1.98.10 and as of Rust 1.980"), {})
 
