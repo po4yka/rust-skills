@@ -30,6 +30,7 @@ Treat that as the second line of defence, not the first:
 | Property | Value |
 |----------|-------|
 | When it fires (Swift) | At the first call into the library, not at compile time |
+| When it fires (Kotlin JNA 0.33.0) | At explicit startup or first use of `UniffiLib`, whichever comes first |
 | When it fires (Kotlin 0.30.0–0.32.2) | Only inside `uniffiEnsureInitialized()`; the checksum section of `SKILL.md` has the startup rule |
 | How it fails | Kotlin: `ExceptionInInitializerError` caused by `RuntimeException`, then `NoClassDefFoundError` on later calls; Swift: `fatalError`. No fallback |
 | What it covers | The signatures of exported functions, constructors, and methods |
@@ -52,7 +53,7 @@ Do not put every skew failure under the record checksum gap:
 | Native library or scaffolding | Consumer bindings | Expected failure |
 |-------------------------------|-------------------|------------------|
 | Same generated revision | Same revision | No skew failure |
-| Changed checksummed export | Stale revision | Hard checksum mismatch: Swift at the first call; Kotlin only after `uniffiEnsureInitialized()`, otherwise no error |
+| Changed checksummed export | Stale revision | Hard checksum mismatch: Swift at the first call; Kotlin at the initialization point for its version (see above) |
 | Stale library without an added record field | New bindings with that field | `RustBuffer` exhaustion or deserialization error |
 | New library with an added record field | Stale bindings without that field | Trailing data is rejected or ignored; behavior depends on generated reader and version |
 | Type-compatible field reorder on either side | Opposite stale layout | Values can go to the wrong fields without a checksum error |
@@ -125,10 +126,10 @@ target with the same module name.
 
 ## Checksum timing and version parity facts
 
-- Kotlin on UniFFI 0.30.0 to 0.32.2 checks checksums only inside `uniffiEnsureInitialized()`,
-  so `omit_checksums = false` proves nothing on its own. The generated package defaults to
-  `uniffi.<namespace>`. UniFFI 0.32.2, the latest release on 2026-11-12, still checks only
-  there.
+- Check both paths in separate JVMs. Run a binding call with the matching library.
+  Change a parameter type and rebuild only the library. With the old Kotlin JNA
+  bindings on 0.33.0, the first call must fail during initialization. Keep the
+  symbol name unchanged so a missing symbol cannot mask the checksum error.
 - A hard checksum failure is the good case; the record-field gap fails silently.
 - UniFFI 0.31.0 removed the self type from method checksums, so 0.30.x bindings fail against a
   0.31.x library, and the reverse.
@@ -140,7 +141,7 @@ Build the generator from the FFI crate, behind a feature:
 ```toml
 # Cargo.toml of the FFI crate
 [dependencies]
-uniffi = { workspace = true }   # workspace root: uniffi = "0.32.1"
+uniffi = { workspace = true }   # workspace root: uniffi = "0.33"
 
 [features]
 # The default `cargo build/clippy/test --workspace` never compiles the CLI.
@@ -232,6 +233,11 @@ either defect; only a device lane on that ABI does.
 
 ## Upgrading uniffi
 
+In 0.33.0 the default module name follows the Rust library name. If `[lib].name`
+differs from the Cargo package name, check consumer imports and the Swift
+modulemap. Set `bindings.kotlin.package_name` and `bindings.swift.module_name`
+in the crate's `uniffi.toml` to select stable names.
+
 A uniffi bump changes generated code and can change checksums. UniFFI 0.31.0,
 for example, removed the self type from method checksums. Handle the bump as
 one atomic change:
@@ -251,6 +257,11 @@ one atomic change:
    files. Read enough of it to confirm that the exported API did not shift.
    Some bumps change generated signatures for the same Rust code; for example,
    0.32.0 maps a `&[u8]` argument to a direct `java.nio.ByteBuffer` in Kotlin.
+   For [0.33.0](https://github.com/mozilla/uniffi-rs/blob/v0.33.0/CHANGELOG.md),
+   replace `bindings.kotlin.disable_java_cleaner` with `bindings.kotlin.java_8_compatible`.
+   Set it to `true` for Java 8 or Android below API 28. Check the generated
+   code on the minimum runtime. The option now controls more than the cleaner.
+   Test the standard JNA generator separately from the experimental JNI generator.
 6. Fix the consumer adapters that no longer compile.
 7. Rebuild both native artifacts and run the generated-binding call on a device
    or emulator for each shipping ABI family, and on a simulator. On Kotlin,

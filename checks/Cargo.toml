@@ -80,7 +80,7 @@ tokio = { version = "1", features = ["full", "test-util"] }
 tokio-util = { version = "0.7", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uniffi = "0.32"
+uniffi = "0.33"
 zerocopy = { version = "0.8", features = ["derive"] }
 
 # Crates the harness does not hold, so their blocks keep rust,ignore:
