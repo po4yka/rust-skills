@@ -7,8 +7,29 @@ toolchain and one set of crate versions. `docs/releasing.md` says when to tag.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+### Changed
+
+- Check all 51 skills on Rust 1.100.1 with edition 2024. Update the harness
+  dependencies, including nix 0.32.0 and UniFFI 0.33.0.
+- Show how to borrow a listener and keep the owned socket that `accept` returns.
+- Document the new UniFFI module names, Java 8 option, and Kotlin JNA checksum
+  timing. Regenerate bindings and check imports when you upgrade.
+- Pin the plugin client to 0.179.0. Check the default inventory and measure
+  routing phrases separately with descriptions enabled.
+
+### Validation
+
+- This release has an approved exception for the paid plugin and outcome
+  evaluations. Neither model suite ran. The installation and fixture checks
+  do not measure model selection or task quality.
+
 ### Fixed
 
+- Count Rust version claims that wrap before the version number.
+- Correct the JNI buffer window, iterator length, Python overflow, and file
+  replacement examples.
 - Correct the contracts for foreign output buffers, callback re-entry, buffer release,
   and cancellation of duplicate jobs. Update the platform build and review examples.
 - Route workspace dependency cycles and public error design to their owning skills.
@@ -336,7 +357,8 @@ binary releases. The harness came with it: frontmatter and link validation, the 
 `tests/routing-cases.md`, and a gate that type-checks every `rust` block, requires
 `compile_fail` blocks to fail with their named code, and runs `rust,run` probes.
 
-[Unreleased]: https://github.com/po4yka/rust-skills/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/po4yka/rust-skills/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/po4yka/rust-skills/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/po4yka/rust-skills/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/po4yka/rust-skills/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/po4yka/rust-skills/compare/v0.2.0...v0.3.0
