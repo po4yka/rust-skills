@@ -76,7 +76,7 @@ smallvec = "1"
 syn = { version = "3", features = ["full"] }
 thiserror = "2"
 # test-util: `#[tokio::test(start_paused = true)]` in the rust-tdd examples.
-tokio = { version = "1", features = ["full", "test-util"] }
+tokio = { version = "1", features = ["full", "parking_lot", "test-util"] }
 tokio-util = { version = "0.7", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
